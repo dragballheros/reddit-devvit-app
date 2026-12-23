@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
   isAdminPanelPostData,
+  isRedditHostedMediaUrl,
   normalizeManagedSubredditName,
   resolveRuntimeAdminPostId,
+  sanitizeAdminConfigMedia,
 } from '../src/shared/subreddit.ts';
 
 assert.equal(isAdminPanelPostData({ portalAdmin: true, portalConfig: 'compressed' }), true);
@@ -32,20 +34,40 @@ assert.equal(
   resolveRuntimeAdminPostId({ currentPostId: 't3_localpost', postData: {}, localAdminPostId: 't3_localadmin' }),
   't3_localadmin',
 );
-assert.equal(
-  resolveRuntimeAdminPostId({ currentPostId: 't3_localpost', postData: { portalAdminPostId: 'invalid' }, localAdminPostId: 't3_localadmin' }),
-  't3_localadmin',
-);
-assert.equal(
-  resolveRuntimeAdminPostId({ currentPostId: undefined, postData: { portalAdmin: true }, localAdminPostId: 't3_localadmin' }),
-  undefined,
-);
 
 assert.equal(normalizeManagedSubredditName(' r/Example_Sub '), 'example_sub');
 assert.equal(normalizeManagedSubredditName('TwoLetters'), 'twoletters');
 for (const invalid of ['', 'r/', 'name/with/slash', 'https://reddit.com/r/foo/', 'a', 'x'.repeat(22), null, 42]) {
   assert.equal(normalizeManagedSubredditName(invalid), undefined, String(invalid));
 }
+
+assert.equal(isRedditHostedMediaUrl('https://i.redd.it/example.png'), true);
+assert.equal(isRedditHostedMediaUrl('https://preview.redd.it/example.gif'), true);
+assert.equal(isRedditHostedMediaUrl('https://styles.redditmedia.com/icon.png'), true);
+assert.equal(isRedditHostedMediaUrl('https://www.redditstatic.com/icon.png'), true);
+assert.equal(isRedditHostedMediaUrl('https://media.giphy.com/media/x/giphy.gif'), false);
+assert.equal(isRedditHostedMediaUrl('https://i.imgur.com/example.png'), false);
+assert.equal(isRedditHostedMediaUrl('data:image/png;base64,abc'), false);
+
+const sanitized = sanitizeAdminConfigMedia({
+  version: 1,
+  welcomeGif: 'https://media.giphy.com/media/x/giphy.gif',
+  welcomeGifVariants: ['https://i.redd.it/welcome.gif', 'https://i.imgur.com/nope.gif'],
+  customBackground: 'https://example.com/bg.png',
+  backgroundStyle: 'custom',
+  managedSubreddits: [],
+  assets: [
+    { id: 'ok', name: 'ok', url: 'https://i.redd.it/ok.png', type: 'image' },
+    { id: 'bad', name: 'bad', url: 'https://cdn.example/bad.png', type: 'image' },
+  ],
+  buttons: [{ id: 'b1', label: 'One', type: 'subreddit', url: 'https://www.reddit.com/r/example/', icon: 'https://i.imgur.com/x.png', background: 'https://i.redd.it/bg.png' }],
+});
+assert.deepEqual(sanitized.welcomeGifVariants, ['https://i.redd.it/welcome.gif']);
+assert.equal(sanitized.customBackground, undefined);
+assert.equal(sanitized.backgroundStyle, 'petals');
+assert.equal(sanitized.assets.length, 1);
+assert.equal(sanitized.buttons[0]?.icon, undefined);
+assert.equal(sanitized.buttons[0]?.background, 'https://i.redd.it/bg.png');
 
 const server = await readFile(new URL('../src/server/index.ts', import.meta.url), 'utf8');
 const route = (path, method = 'post') => {
@@ -63,17 +85,29 @@ for (const path of [
   '/api/admin/upload-asset',
 ]) {
   const method = path === '/api/admin/config' ? 'get' : 'post';
-  assert.match(route(path, method), /requireAdminPanelAccess\(\)/, `${path} must require the canonical admin panel and top-moderator/delegate authorization`);
+  assert.match(route(path, method), /requireModeratorAccess\(\)/, `${path} must require a live moderator of the current subreddit`);
 }
 assert.match(route('/internal/menu/create-post'), /isCurrentUserModerator\(subredditName\)/, 'custom-post menu endpoint must authorize the caller server-side');
 assert.match(route('/api/admin/access', 'get'), /requireAdminPanelOwner\(\)/, 'only the top moderator may scan the moderator roster');
 assert.match(route('/api/admin/access'), /requireAdminPanelOwner\(\)/, 'only the top moderator may grant or revoke access');
+assert.match(route('/api/moderator/create-post'), /isCurrentUserModerator\(subredditName\)/, 'moderator create-post API must check moderator status server-side');
 assert.ok(server.includes('const moderators = await subreddit.getModerators().all()'), 'delegation must scan the full live moderator-team listing');
-assert.match(server, /getDelegatedAdminUsernames\(subredditName\)/, 'admin access must consult the subreddit-scoped delegation list');
-assert.match(server, /record\.ownerUsername !== liveOwner/, 'delegated grants must be invalidated when the top moderator changes');
-assert.match(server, /await isCurrentUserModerator\(subredditName\)/, 'delegated access must revalidate live moderator status on every admin request');
-assert.match(route('/internal/menu/create-admin'), /isCurrentUserSubredditOwner\(subredditName\)/, 'only the top moderator may create or replace the admin panel');
+assert.match(server, /await isCurrentUserModerator\(subredditName\)/, 'moderator access must revalidate live moderator status');
+assert.match(server, /media\.upload\(/, 'asset uploads must use the Devvit media plugin');
+assert.doesNotMatch(server, /entry: 'admin'/, 'the app must not create a separate admin post type');
+assert.match(server, /entry: 'default'/, 'posts must use the single default entrypoint');
+assert.match(server, /ensureExamplePost/, 'install and menu flows must create or restore the example post');
 
-assert.match(route('/api/runtime-config', 'get'), /resolveRuntimeAdminPostId\(/, 'public posts must resolve their explicit source admin pointer');
-assert.match(server, /normalizeSubredditName\(post\.subredditName\)/, 'managed-post updates must verify the target subreddit');
+const config = await readFile(new URL('../devvit.json', import.meta.url), 'utf8');
+assert.match(config, /"default"/);
+assert.match(config, /"expanded"/);
+assert.doesNotMatch(config, /"admin"/);
+assert.match(config, /"realtime": true/);
+assert.match(config, /onAppInstall/);
+
+const css = await readFile(new URL('../src/client/index.css', import.meta.url), 'utf8');
+assert.doesNotMatch(css, /overflow-y:\s*auto/, 'inline CSS must not create a vertical scroll panel');
+assert.doesNotMatch(css, /touch-action:\s*none/, 'inline CSS must not block feed scrolling');
+assert.doesNotMatch(css, /overscroll-behavior:\s*none/, 'inline CSS must not lock overscroll');
+
 console.log('COMMUNITY_ISOLATION_TESTS_PASS');

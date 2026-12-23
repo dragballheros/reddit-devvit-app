@@ -206,6 +206,59 @@ export const getSubredditNameFromUrl = (value?: string | null): string | undefin
 export const isValidSubredditUrl = (value?: string | null): boolean =>
   Boolean(getSubredditNameFromUrl(value));
 
+/**
+ * Media shown by the app must come from Reddit after a Devvit media.upload().
+ * External hosts, data URLs, and blob URLs are rejected.
+ */
+export const isRedditHostedMediaUrl = (value?: string | null): boolean => {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    const parsed = new URL(value.trim());
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'i.redd.it' ||
+      host === 'preview.redd.it' ||
+      host === 'external-preview.redd.it' ||
+      host.endsWith('.redditmedia.com') ||
+      host.endsWith('.redditstatic.com')
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const sanitizeMediaUrl = (value?: string | null): string | undefined =>
+  isRedditHostedMediaUrl(value) ? value!.trim() : undefined;
+
+export const sanitizeAdminConfigMedia = (config: AdminConfig): AdminConfig => {
+  const welcomeGifVariants = (config.welcomeGifVariants ?? (config.welcomeGif ? [config.welcomeGif] : []))
+    .map((url) => sanitizeMediaUrl(url))
+    .filter((url): url is string => Boolean(url));
+  const welcomeGifFitByUrl = Object.fromEntries(
+    Object.entries(config.welcomeGifFitByUrl ?? {}).filter(([url]) => isRedditHostedMediaUrl(url)),
+  );
+  return {
+    ...config,
+    welcomeGif: welcomeGifVariants[0],
+    welcomeGifVariants,
+    welcomeGifFitByUrl,
+    customBackground: sanitizeMediaUrl(config.customBackground),
+    backgroundStyle: sanitizeMediaUrl(config.customBackground) ? (config.backgroundStyle ?? 'custom') : 'petals',
+    assets: (config.assets ?? []).filter((asset) => isRedditHostedMediaUrl(asset.url)),
+    buttons: (config.buttons ?? []).map((button) => ({
+      ...button,
+      background: sanitizeMediaUrl(button.background),
+      icon: sanitizeMediaUrl(button.icon),
+    })),
+  };
+};
+
+export type RealtimeNavMessage =
+  | { type: 'presence'; count: number; names: string[] }
+  | { type: 'activity'; name: string; label: string }
+  | { type: 'config-updated'; updatedAt: number };
+
 
 export const getDefaultAdminConfig = (): AdminConfig => ({
   version: 1,

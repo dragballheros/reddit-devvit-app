@@ -5,14 +5,11 @@
     "dir": "dist/client",
     "entrypoints": {
       "default": {
-        "inline": true,
         "entry": "splash.html",
         "height": "tall"
       },
-      "admin": {
-        "entry": "admin.html",
-        "height": "tall",
-        "inline": true
+      "expanded": {
+        "entry": "expanded.html"
       }
     }
   },
@@ -23,21 +20,17 @@
   "menu": {
     "items": [
       {
-        "label": "Create Navigation Post",
-        "description": "Create a new community navigation post for testing and review.",
+        "label": "Create Community Navigation Post",
+        "description": "Create or restore the Community Navigation example post in this subreddit.",
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/create-post"
-      },
-      {
-        "label": "Create Navigation Admin Panel",
-        "description": "Create the moderator configuration post in the current test subreddit.",
-        "location": "post",
-        "forUserType": "moderator",
-        "postFilter": "currentApp",
-        "endpoint": "/internal/menu/create-admin"
       }
     ]
+  },
+  "triggers": {
+    "onAppInstall": "/internal/triggers/on-app-install",
+    "onAppUpgrade": "/internal/triggers/on-app-upgrade"
   },
   "permissions": {
     "reddit": {
@@ -48,7 +41,8 @@
       ]
     },
     "redis": true,
-    "media": true
+    "media": true,
+    "realtime": true
   },
   "scripts": {
     "dev": "vite build --watch",

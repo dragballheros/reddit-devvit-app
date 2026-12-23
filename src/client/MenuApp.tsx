@@ -1,7 +1,7 @@
 import './index.css';
 
-import { context, navigateTo } from '@devvit/web/client';
-import { Component, type ErrorInfo, type ReactNode, useEffect, useMemo, useState } from 'react';
+import { navigateTo, requestExpandedMode } from '@devvit/web/client';
+import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   APP_CONFIG,
   getSubredditAboutLink,
@@ -11,9 +11,12 @@ import {
   getSubredditTitle,
   normalizeSubredditName,
 } from '../shared/subreddit';
+import { AdminApp } from './admin';
+import { readClientContext } from './safeContext';
+import { publishActivity, useLivePresence } from './useLivePresence';
 
 const INTRO_DURATION_MS = 1900;
-const MOBILE_INTRO_DURATION_MS = 1900;
+const INLINE_PAGE_SIZE = 3;
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
@@ -29,11 +32,10 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error
   render() {
     if (this.state.error) {
       return (
-        <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24, background: 'linear-gradient(135deg, #070014, #101447 45%, #071d32)', color: 'white', fontFamily: 'system-ui, sans-serif' }}>
-          <div style={{ maxWidth: 620, width: '100%', padding: 24, borderRadius: 24, border: '1px solid rgba(255,255,255,.16)', background: 'rgba(0,0,0,.55)', boxShadow: '0 20px 60px rgba(0,0,0,.45)' }}>
-            <h1 style={{ margin: 0, fontSize: 24 }}>Community Navigation</h1>
-            <p style={{ margin: '12px 0 0', color: 'rgba(255,255,255,.75)', lineHeight: 1.5 }}>The navigation interface encountered a rendering error.</p>
-            <p style={{ margin: '12px 0 0', color: 'rgba(255,255,255,.5)', fontSize: 12, wordBreak: 'break-word' }}>{this.state.error.message}</p>
+        <div className="boot-error">
+          <div>
+            <h1>Community Navigation</h1>
+            <p>The navigation interface encountered a rendering error.</p>
           </div>
         </div>
       );
@@ -45,7 +47,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error
 
 type PortalButtonProps = {
   label: string;
-  onClick: () => void;
+  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
   background?: string;
   backgroundGradient?: string;
   icon?: string;
@@ -64,58 +66,6 @@ type PortalButtonProps = {
 const pickRandomItem = (items: string[], fallback: string) => {
   if (items.length === 0) return fallback;
   return items[Math.floor(Math.random() * items.length)] ?? fallback;
-};
-
-const getMobileSnapshot = () => {
-  if (typeof window === 'undefined') {
-    return context.client?.name === 'ANDROID' || context.client?.name === 'IOS';
-  }
-
-  const ua = window.navigator?.userAgent ?? '';
-  const uaMobile = (window.navigator as Navigator & { userAgentData?: { mobile?: boolean } })
-    ?.userAgentData?.mobile;
-
-  const coarsePointer = typeof window.matchMedia === 'function'
-    ? window.matchMedia('(pointer: coarse)').matches
-    : false;
-
-  return (
-    /Android|iPhone|iPad|iPod|IEMobile|Windows Phone|webOS|BlackBerry/i.test(ua) ||
-    /Reddit|RedditAndroid|RedditiOS/i.test(ua) ||
-    Boolean(uaMobile) ||
-    window.innerWidth <= 600 ||
-    coarsePointer ||
-    context.client?.name === 'ANDROID' ||
-    context.client?.name === 'IOS'
-  );
-};
-
-const useIsMobile = () => {
-  const [isMobile, setIsMobile] = useState(getMobileSnapshot);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    const media = typeof window.matchMedia === 'function'
-      ? window.matchMedia('(max-width: 600px)')
-      : null;
-    const coarse = typeof window.matchMedia === 'function'
-      ? window.matchMedia('(pointer: coarse)')
-      : null;
-
-    const update = () => setIsMobile(getMobileSnapshot());
-
-    update();
-    media?.addEventListener('change', update);
-    coarse?.addEventListener('change', update);
-
-    return () => {
-      media?.removeEventListener('change', update);
-      coarse?.removeEventListener('change', update);
-    };
-  }, []);
-
-  return isMobile;
 };
 
 const PortalButton = ({
@@ -170,36 +120,47 @@ const PortalButton = ({
       <span className="portal-button__content">
         <span className="portal-button__label">{label}</span>
       </span>
-      <span className="portal-button__energy portal-button__energy--one" aria-hidden="true" />
-      <span className="portal-button__energy portal-button__energy--two" aria-hidden="true" />
     </button>
   );
 };
 
-export const MenuApp = () => {
+type MenuAppProps = {
+  mode: 'inline' | 'expanded';
+};
+
+export const MenuApp = ({ mode }: MenuAppProps) => {
+  const client = readClientContext();
   const [isIntroHidden, setIsIntroHidden] = useState(false);
   const [config, setConfig] = useState(APP_CONFIG);
   const [configLoaded, setConfigLoaded] = useState(false);
-  const isMobile = useIsMobile();
-  const isAndroid = context.client?.name === 'ANDROID';
+  const [isModerator, setIsModerator] = useState(false);
+  const [channel, setChannel] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const isAndroid = client.clientName === 'ANDROID';
+  const isInline = mode === 'inline';
 
-  useEffect(() => {
-    let active = true;
+  const loadConfig = useCallback(() => {
     fetch('/api/runtime-config')
       .then((response) => response.json())
-      .then((payload: { config?: typeof APP_CONFIG }) => {
-        if (!active) return;
+      .then((payload: { config?: typeof APP_CONFIG; isModerator?: boolean; channel?: string | null }) => {
         if (payload.config) setConfig(payload.config);
+        setIsModerator(Boolean(payload.isModerator));
+        setChannel(payload.channel ?? null);
         setConfigLoaded(true);
       })
       .catch((error) => {
-        if (!active) return;
         console.warn('Using bundled community navigation configuration:', error);
         setConfig(APP_CONFIG);
         setConfigLoaded(true);
       });
-    return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    loadConfig();
+  }, [loadConfig]);
+
+  const presence = useLivePresence(channel, loadConfig);
 
   const configuredWelcomeGifs = useMemo(
     () =>
@@ -214,9 +175,9 @@ export const MenuApp = () => {
   );
   const sessionGifFit = config.welcomeGifFitByUrl?.[sessionGifSrc] ?? 'natural';
 
-  const subredditTitle = getSubredditTitle(context.subredditName);
-  const subredditLabel = getSubredditLabel(context.subredditName);
-  const currentSubredditName = normalizeSubredditName(context.subredditName);
+  const subredditTitle = getSubredditTitle(client.subredditName);
+  const subredditLabel = getSubredditLabel(client.subredditName);
+  const currentSubredditName = normalizeSubredditName(client.subredditName);
 
   useEffect(() => {
     if (!hasWelcomeGif) {
@@ -225,10 +186,9 @@ export const MenuApp = () => {
     }
 
     setIsIntroHidden(false);
-    const duration = isMobile ? MOBILE_INTRO_DURATION_MS : INTRO_DURATION_MS;
-    const timer = setTimeout(() => setIsIntroHidden(true), duration);
+    const timer = setTimeout(() => setIsIntroHidden(true), INTRO_DURATION_MS);
     return () => clearTimeout(timer);
-  }, [hasWelcomeGif, isMobile]);
+  }, [hasWelcomeGif]);
 
   const portals = useMemo(() => {
     if (!configLoaded) return [];
@@ -238,7 +198,8 @@ export const MenuApp = () => {
       accent: '#6ecbff',
       backgroundGradient: 'linear-gradient(120deg, #10243a, #164b63, #07121f)',
       onClick: () => {
-        const destination = getSubredditAboutLink(context.subredditName);
+        const destination = getSubredditAboutLink(client.subredditName);
+        publishActivity('Subreddit Menu');
         if (destination) navigateTo(destination);
       },
     };
@@ -265,6 +226,7 @@ export const MenuApp = () => {
         onClick: () => {
           const subredditName = getSubredditNameFromUrl(button.url);
           const destination = getSubredditLink(subredditName);
+          publishActivity(button.label);
           if (destination) navigateTo(destination);
         },
       }));
@@ -283,18 +245,58 @@ export const MenuApp = () => {
     }));
 
     return [subredditMenuButton, ...placeholders];
-  }, [config.buttons, configLoaded]);
+  }, [client.subredditName, config.buttons, configLoaded]);
+
+  const pageCount = Math.max(1, Math.ceil(portals.length / INLINE_PAGE_SIZE));
+  const visiblePortals = isInline
+    ? portals.slice(page * INLINE_PAGE_SIZE, page * INLINE_PAGE_SIZE + INLINE_PAGE_SIZE)
+    : portals;
+
+  useEffect(() => {
+    if (page > pageCount - 1) setPage(0);
+  }, [page, pageCount]);
+
+  const openExpanded = (event: React.MouseEvent<HTMLButtonElement>, screen: 'menu' | 'settings') => {
+    try {
+      requestExpandedMode(event.nativeEvent, 'expanded');
+      if (screen === 'settings') sessionStorage.setItem('communitypro-open-settings', '1');
+    } catch {
+      window.location.href = screen === 'settings' ? './expanded.html?settings=1' : './expanded.html';
+    }
+  };
+
+  useEffect(() => {
+    if (!isInline && (sessionStorage.getItem('communitypro-open-settings') === '1' || new URLSearchParams(window.location.search).get('settings') === '1')) {
+      sessionStorage.removeItem('communitypro-open-settings');
+      setSettingsOpen(true);
+    }
+  }, [isInline]);
+
+  if (settingsOpen && !isInline) {
+    if (!isModerator) {
+      return (
+        <div className="boot-error">
+          <div>
+            <h1>Settings unavailable</h1>
+            <p>Only moderators of {currentSubredditName ? `r/${currentSubredditName}` : 'this community'} can open settings.</p>
+            <button className="ghost-button" onClick={() => setSettingsOpen(false)}>Back to menu</button>
+          </div>
+        </div>
+      );
+    }
+    return <AdminApp onClose={() => { setSettingsOpen(false); loadConfig(); }} />;
+  }
 
   return (
     <AppErrorBoundary>
-      <div className={`app ${isIntroHidden ? 'app--ready' : 'app--intro'} ${configLoaded ? '' : 'app--config-loading'} ${isAndroid ? 'app--android' : ''}`}>
+      <div className={`app ${isInline ? 'app--inline' : 'app--expanded'} ${isIntroHidden ? 'app--ready' : 'app--intro'} ${configLoaded ? '' : 'app--config-loading'} ${isAndroid ? 'app--android' : ''}`}>
       <section className={`menu menu--${config.backgroundStyle ?? 'petals'}`}>
         <div className="menu__overlay" />
         <div className="menu__content">
           <div className={`menu__background-layer menu__background-layer--${config.backgroundStyle ?? 'petals'}`} aria-hidden="true">
             {(config.backgroundStyle ?? 'petals') === 'petals' ? (
               <div className="menu__petals">
-                {Array.from({ length: 16 }, (_, index) => (
+                {Array.from({ length: isInline ? 8 : 16 }, (_, index) => (
                   <span key={index} className={`menu__petal menu__petal--${index + 1}`} />
                 ))}
               </div>
@@ -302,21 +304,56 @@ export const MenuApp = () => {
               <img className="menu__custom-background" src={config.customBackground} alt="" aria-hidden="true" />
             ) : (
               <div className="menu__petals">
-                {Array.from({ length: 16 }, (_, index) => (
+                {Array.from({ length: isInline ? 8 : 16 }, (_, index) => (
                   <span key={index} className={`menu__petal menu__petal--${index + 1}`} />
                 ))}
               </div>
             )}
           </div>
           <header className="menu__header">
-            <p className="menu__eyebrow">{subredditLabel}</p>
-            <h1 className="menu__title">Welcome {context.username ?? 'traveler'}</h1>
+            <div className="menu__header-copy">
+              <p className="menu__eyebrow">{subredditLabel}</p>
+              <h1 className="menu__title">Welcome {client.username ?? 'traveler'}</h1>
+              <p className="menu__presence" aria-live="polite">
+                <span className={`menu__live-dot${presence.live ? ' menu__live-dot--on' : ''}`} />
+                {presence.count > 0 ? `${presence.count} here now` : 'Live community menu'}
+                {presence.activity ? ` · ${presence.activity}` : ''}
+              </p>
+            </div>
+            {isModerator && (
+              <button
+                className="mod-button"
+                type="button"
+                aria-label="Open moderator settings"
+                onClick={(event) => {
+                  if (isInline) openExpanded(event, 'settings');
+                  else setSettingsOpen(true);
+                }}
+              >
+                Settings
+              </button>
+            )}
           </header>
 
           <div className="portal-grid" aria-label="Community navigation">
-            {portals.map((portal, index) => (
-              <PortalButton key={portal.label} {...portal} index={index} />
+            {visiblePortals.map((portal, index) => (
+              <PortalButton key={`${portal.label}-${index}`} {...portal} index={index} />
             ))}
+          </div>
+
+          <div className="menu__controls">
+            {isInline && pageCount > 1 && (
+              <>
+                <button className="ghost-button" type="button" disabled={page === 0} onClick={() => setPage((current) => Math.max(0, current - 1))}>Previous</button>
+                <span className="menu__page">{page + 1} / {pageCount}</span>
+                <button className="ghost-button" type="button" disabled={page >= pageCount - 1} onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))}>Next</button>
+              </>
+            )}
+            {isInline && (
+              <button className="expand-button" type="button" onClick={(event) => openExpanded(event, 'menu')}>
+                Open full menu
+              </button>
+            )}
           </div>
         </div>
       </section>

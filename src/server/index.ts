@@ -1,14 +1,29 @@
 import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
-import { createServer, getServerPort, reddit, context, redis, media } from '@devvit/web/server';
+import { createServer, getServerPort, reddit, context, redis, media, realtime } from '@devvit/web/server';
 import { inflateSync, deflateSync } from 'node:zlib';
-import { APP_CONFIG, getDefaultAdminConfig, getSubredditLink, getSubredditNameFromUrl, isAdminPanelPostData, normalizeManagedSubredditName, normalizeSubredditName, resolveRuntimeAdminPostId, type AdminConfig, type AppConfig } from '../shared/subreddit';
-import type { MenuItemRequest, UiResponse } from '@devvit/web/shared';
+import {
+  APP_CONFIG,
+  getDefaultAdminConfig,
+  getSubredditLink,
+  getSubredditNameFromUrl,
+  normalizeManagedSubredditName,
+  normalizeSubredditName,
+  sanitizeAdminConfigMedia,
+  type AdminConfig,
+  type AppConfig,
+  type RealtimeNavMessage,
+} from '../shared/subreddit';
+import type { MenuItemRequest, TriggerResponse, UiResponse } from '@devvit/web/shared';
 
 const app = new Hono();
 
 const ADMIN_POST_KEY = 'community-portal:admin-post';
 const TARGET_POSTS_KEY = 'community-portal:target-posts';
+const CONFIG_KEY = 'community-portal:config';
+const EXAMPLE_POST_KEY = 'community-portal:example-post';
+const PRESENCE_TTL_MS = 40_000;
+const EXAMPLE_POST_TITLE = 'Community Navigation';
 
 type RedditPostId = `t3_${string}`;
 
@@ -23,17 +38,7 @@ const encodeConfig = (config: AdminConfig): string =>
 const decodeConfig = (value: string): AdminConfig =>
   JSON.parse(inflateSync(Buffer.from(value, 'base64')).toString('utf8')) as AdminConfig;
 
-const getAdminConfigFromPost = async (postId?: string): Promise<AdminConfig | undefined> => {
-  const redditPostId = toRedditPostId(postId);
-  if (!redditPostId) return undefined;
-  const data = await reddit.getPostData(redditPostId);
-  // A link to an arbitrary post must never be treated as an admin configuration.
-  if (!isAdminPanelPostData(data)) return undefined;
-  const encoded = typeof data?.portalConfig === 'string' ? data.portalConfig : undefined;
-  if (!encoded) return undefined;
-  const config = decodeConfig(encoded);
-  // Drop legacy Discord, Modmail, arbitrary external, and invalid subreddit buttons.
-  // Only canonical subreddit destinations are allowed to survive config loading.
+const sanitizeLoadedConfig = (config: AdminConfig): AdminConfig => {
   const buttons = Array.isArray(config.buttons)
     ? config.buttons
         .filter((button) => button?.type === 'subreddit' && Boolean(getSubredditNameFromUrl(button.url)))
@@ -43,12 +48,66 @@ const getAdminConfigFromPost = async (postId?: string): Promise<AdminConfig | un
           url: getSubredditLink(getSubredditNameFromUrl(button.url)),
         }))
     : [];
-  return {
+  return sanitizeAdminConfigMedia({
     ...config,
     buttons,
     assets: config.assets ?? [],
     backgroundStyle: config.backgroundStyle === 'custom' ? 'custom' : 'petals',
-  };
+  });
+};
+
+const decodeConfigFromPostData = (data: unknown): AdminConfig | undefined => {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined;
+  const encoded = typeof (data as Record<string, unknown>).portalConfig === 'string'
+    ? (data as Record<string, unknown>).portalConfig as string
+    : undefined;
+  if (!encoded) return undefined;
+  try {
+    return sanitizeLoadedConfig(decodeConfig(encoded));
+  } catch {
+    return undefined;
+  }
+};
+
+const getAdminConfigFromPost = async (postId?: string): Promise<AdminConfig | undefined> => {
+  const redditPostId = toRedditPostId(postId);
+  if (!redditPostId) return undefined;
+  try {
+    return decodeConfigFromPostData(await reddit.getPostData(redditPostId));
+  } catch {
+    return undefined;
+  }
+};
+
+const getRedisConfig = async (): Promise<AdminConfig | undefined> => {
+  const raw = await redis.get(CONFIG_KEY);
+  if (!raw) return undefined;
+  try {
+    return sanitizeLoadedConfig(decodeConfig(raw));
+  } catch {
+    return undefined;
+  }
+};
+
+const getRuntimeConfig = async (): Promise<AdminConfig> => {
+  const fromCurrentPost = await getAdminConfigFromPost(context.postId);
+  if (fromCurrentPost) return fromCurrentPost;
+
+  const postData = context.postData;
+  if (postData && typeof postData === 'object' && !Array.isArray(postData)) {
+    const linkedId = toRedditPostId((postData as Record<string, unknown>).portalAdminPostId);
+    const fromLinked = await getAdminConfigFromPost(linkedId);
+    if (fromLinked) return fromLinked;
+  }
+
+  const fromRedis = await getRedisConfig();
+  if (fromRedis) return fromRedis;
+
+  const legacyAdminPostId = toRedditPostId(await redis.get(ADMIN_POST_KEY) ?? undefined);
+  const fromLegacyAdmin = await getAdminConfigFromPost(legacyAdminPostId);
+  if (fromLegacyAdmin) return fromLegacyAdmin;
+
+  return getDefaultAdminConfig();
 };
 
 const getTargetPosts = async (): Promise<TargetPostRecord[]> => {
@@ -65,7 +124,6 @@ const getTargetPosts = async (): Promise<TargetPostRecord[]> => {
       const postId = toRedditPostId(record.postId);
       if (subredditName && postId) valid.push({ subredditName, postId });
     }
-    // Keep one app-managed post record per target community in this installation.
     return [...new Map(valid.map((item) => [item.subredditName, item])).values()];
   } catch {
     return [];
@@ -138,8 +196,6 @@ const getDelegatedAdminUsernames = async (subredditName: string): Promise<string
     const value: unknown = JSON.parse(raw);
     if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
     const record = value as { ownerUsername?: unknown; delegates?: unknown };
-    // Grants belong to the top moderator who issued them. A top-mod change
-    // invalidates all previous grants until the new top moderator re-approves.
     const liveOwner = await getTopModeratorUsername(subredditName);
     if (!liveOwner || record.ownerUsername !== liveOwner || !Array.isArray(record.delegates)) return [];
     return [...new Set(record.delegates.filter((name): name is string =>
@@ -162,7 +218,6 @@ const saveDelegatedAdminUsernames = async (subredditName: string, usernames: str
   }));
 };
 
-/** Returns the current live moderator roster. Fail closed on API errors. */
 const getModeratorUsernames = async (subredditName: string): Promise<string[]> => {
   const subreddit = await reddit.getSubredditByName(subredditName);
   const moderators = await subreddit.getModerators().all();
@@ -187,7 +242,6 @@ const isCurrentUserModerator = async (subredditName: string): Promise<boolean> =
   }
 };
 
-/** Reddit's first listed moderator is treated as the top moderator for this app. */
 const isCurrentUserSubredditOwner = async (subredditName: string): Promise<boolean> => {
   try {
     const username = await getCurrentUsername();
@@ -200,76 +254,128 @@ const isCurrentUserSubredditOwner = async (subredditName: string): Promise<boole
   }
 };
 
-/**
- * Require the canonical admin post in this installation. A normal navigation
- * post or stale admin post must never become a write surface.
- */
-const isCanonicalAdminPanelContext = async (): Promise<boolean> => {
-  const postId = toRedditPostId(context.postId);
+/** Any current moderator of the subreddit that owns this post may configure it. */
+const requireModeratorAccess = async (): Promise<boolean> => {
   const subredditName = normalizeManagedSubredditName(context.subredditName);
-  const canonicalAdminPostId = toRedditPostId(await redis.get(ADMIN_POST_KEY) ?? undefined);
-  if (!postId || !subredditName || postId !== canonicalAdminPostId || !isAdminPanelPostData(context.postData)) {
-    return false;
-  }
-  try {
-    const post = await reddit.getPostById(postId);
-    if (normalizeSubredditName(post.subredditName) !== normalizeSubredditName(subredditName)) return false;
-    return isAdminPanelPostData(await reddit.getPostData(postId));
-  } catch {
-    return false;
-  }
+  if (!subredditName) return false;
+  return isCurrentUserModerator(subredditName);
 };
 
-/** Only the top moderator can manage delegated admin grants. */
 const requireAdminPanelOwner = async (): Promise<boolean> => {
   const subredditName = normalizeManagedSubredditName(context.subredditName);
-  return Boolean(subredditName && await isCanonicalAdminPanelContext() && await isCurrentUserSubredditOwner(subredditName));
+  return Boolean(subredditName && await isCurrentUserSubredditOwner(subredditName));
 };
 
-/**
- * Top moderator or explicitly delegated moderator may configure the portal.
- * A delegate is checked against Reddit's live moderator permissions on every
- * request, so a removed moderator loses access immediately even if a stale
- * grant remains in Redis.
- */
-const requireAdminPanelAccess = async (): Promise<boolean> => {
-  const subredditName = normalizeManagedSubredditName(context.subredditName);
-  if (!subredditName || !(await isCanonicalAdminPanelContext())) return false;
-  if (await isCurrentUserSubredditOwner(subredditName)) return true;
-  if (!(await isCurrentUserModerator(subredditName))) return false;
-  const username = await getCurrentUsername();
-  if (!username) return false;
-  return (await getDelegatedAdminUsernames(subredditName)).includes(username);
+const realtimeChannel = (postId?: string) =>
+  postId ? `communitypro-${postId}` : undefined;
+
+const sendRealtime = async (message: RealtimeNavMessage) => {
+  const channel = realtimeChannel(context.postId);
+  if (!channel) return;
+  try {
+    await realtime.send(channel, message);
+  } catch (error) {
+    console.warn('Realtime send failed', error);
+  }
+};
+
+const presenceKey = (postId: string) => `community-portal:presence:${postId}`;
+
+const readPresence = async (postId: string) => {
+  const raw = await redis.hGetAll(presenceKey(postId));
+  const now = Date.now();
+  const names: string[] = [];
+  const stale: string[] = [];
+  for (const [sessionId, value] of Object.entries(raw ?? {})) {
+    try {
+      const parsed = JSON.parse(value) as { name?: string; at?: number };
+      if (!parsed.at || now - parsed.at > PRESENCE_TTL_MS) {
+        stale.push(sessionId);
+        continue;
+      }
+      if (parsed.name) names.push(parsed.name);
+    } catch {
+      stale.push(sessionId);
+    }
+  }
+  if (stale.length > 0) await redis.hDel(presenceKey(postId), stale);
+  const uniqueNames = [...new Set(names)].slice(0, 8);
+  return { count: names.length, names: uniqueNames };
+};
+
+const navigationPostData = (config: AdminConfig) => ({
+  portalConfig: encodeConfig(config),
+  updatedAt: Date.now(),
+});
+
+const createNavigationPost = async (subredditName: string, config?: AdminConfig) => {
+  const saved = config ?? await getRuntimeConfig();
+  const encoded = encodeConfig(saved);
+  const post = await reddit.submitCustomPost({
+    subredditName,
+    title: EXAMPLE_POST_TITLE,
+    entry: 'default',
+    postData: encoded.length <= 1800 ? navigationPostData(saved) : { updatedAt: Date.now() },
+    textFallback: {
+      text: 'Community Navigation helps members find related SFW subreddits. Open this post in the Reddit app or new Reddit to use the interactive menu.',
+    },
+    styles: {
+      backgroundColor: '#070014FF',
+      backgroundColorDark: '#070014FF',
+    },
+  });
+  await redis.set(EXAMPLE_POST_KEY, post.id);
+  await redis.set(CONFIG_KEY, encodeConfig(saved));
+  return post;
+};
+
+const ensureExamplePost = async (subredditName: string) => {
+  const existingId = toRedditPostId(await redis.get(EXAMPLE_POST_KEY) ?? undefined);
+  if (existingId) {
+    try {
+      const existing = await reddit.getPostById(existingId);
+      if (normalizeSubredditName(existing.subredditName) === normalizeSubredditName(subredditName)) {
+        return existing;
+      }
+    } catch {
+      // Recreate a missing or deleted example post.
+    }
+  }
+  return createNavigationPost(subredditName, await getRedisConfig() ?? getDefaultAdminConfig());
 };
 
 app.get('/api/runtime-config', async (c) => {
   try {
-    const adminPostId = resolveRuntimeAdminPostId({
-      currentPostId: context.postId,
-      postData: context.postData,
-      localAdminPostId: await redis.get(ADMIN_POST_KEY) ?? undefined,
+    const adminConfig = await getRuntimeConfig();
+    const subredditName = context.subredditName;
+    const isModerator = subredditName ? await isCurrentUserModerator(subredditName) : false;
+    const presence = context.postId ? await readPresence(context.postId) : { count: 0, names: [] };
+    return c.json({
+      config: effectiveConfig(adminConfig),
+      adminPostId: context.postId ?? null,
+      isModerator,
+      presence,
+      channel: realtimeChannel(context.postId) ?? null,
     });
-    const adminConfig = await getAdminConfigFromPost(adminPostId);
-    return c.json({ config: effectiveConfig(adminConfig), adminPostId: adminPostId ?? null });
   } catch (error) {
     console.error('Failed to load runtime community navigation config', error);
-    return c.json({ config: APP_CONFIG, adminPostId: null });
+    return c.json({ config: APP_CONFIG, adminPostId: null, isModerator: false, presence: { count: 0, names: [] }, channel: null });
   }
 });
 
 app.get('/api/admin/config', async (c) => {
   try {
-    if (!(await requireAdminPanelAccess())) {
-      return c.json({ error: 'Top-moderator or delegated moderator access required.' }, 403);
+    if (!(await requireModeratorAccess())) {
+      return c.json({ error: 'Moderator access is required to open settings.' }, 403);
     }
-    const config = await getAdminConfigFromPost(context.postId) ?? getDefaultAdminConfig();
+    const config = await getRuntimeConfig();
     const subredditName = normalizeManagedSubredditName(context.subredditName)!;
     const isOwner = await isCurrentUserSubredditOwner(subredditName);
     return c.json({
       config,
       targets: await getTargetPosts(),
       adminPostId: context.postId,
-      accessLevel: isOwner ? 'topModerator' : 'delegatedModerator',
+      accessLevel: isOwner ? 'topModerator' : 'moderator',
       canManageAccess: isOwner,
     });
   } catch (error) {
@@ -288,8 +394,6 @@ app.get('/api/admin/access', async (c) => {
       getModeratorUsernames(subredditName),
       getDelegatedAdminUsernames(subredditName),
     ]);
-    // Prune stale grants during a top-moderator roster refresh. Runtime access
-    // checks already deny removed moderators even before this cleanup occurs.
     const currentSet = new Set(moderators);
     const delegates = storedDelegates.filter((username) => currentSet.has(username));
     if (delegates.length !== storedDelegates.length) {
@@ -347,15 +451,52 @@ app.get('/api/moderator-status', async (c) => {
   }
 });
 
+app.post('/api/presence', async (c) => {
+  try {
+    const postId = toRedditPostId(context.postId);
+    if (!postId) return c.json({ count: 0, names: [] });
+    const payload = await c.req.json<{ sessionId?: string }>().catch(() => ({ sessionId: undefined }));
+    const sessionId = typeof payload.sessionId === 'string' && /^[a-z0-9-]{8,80}$/i.test(payload.sessionId)
+      ? payload.sessionId
+      : undefined;
+    if (!sessionId) return c.json({ error: 'Invalid presence session.' }, 400);
+    const name = (context.username ?? 'traveler').slice(0, 20);
+    await redis.hSet(presenceKey(postId), {
+      [sessionId]: JSON.stringify({ name, at: Date.now() }),
+    });
+    await redis.expire(presenceKey(postId), 120);
+    const presence = await readPresence(postId);
+    await sendRealtime({ type: 'presence', ...presence });
+    return c.json(presence);
+  } catch (error) {
+    console.error('Failed to update presence', error);
+    return c.json({ count: 0, names: [] });
+  }
+});
+
+app.post('/api/activity', async (c) => {
+  try {
+    const payload = await c.req.json<{ label?: string }>().catch(() => ({ label: undefined }));
+    const label = typeof payload.label === 'string' ? payload.label.trim().slice(0, 40) : '';
+    if (!label) return c.json({ error: 'Missing activity label.' }, 400);
+    const name = (context.username ?? 'traveler').slice(0, 20);
+    await sendRealtime({ type: 'activity', name, label });
+    return c.json({ ok: true });
+  } catch (error) {
+    console.error('Failed to publish activity', error);
+    return c.json({ ok: false });
+  }
+});
+
 app.post('/api/admin/save', async (c) => {
   try {
-    if (!(await requireAdminPanelAccess())) {
-      return c.json({ error: 'Top-moderator or delegated moderator access required.' }, 403);
+    if (!(await requireModeratorAccess())) {
+      return c.json({ error: 'Moderator access is required to save settings.' }, 403);
     }
     const payload = await c.req.json<{ config: AdminConfig }>();
     if (!isValidAdminConfig(payload.config)) return c.json({ error: 'Invalid admin configuration.' }, 400);
 
-    const config: AdminConfig = {
+    const config: AdminConfig = sanitizeAdminConfigMedia({
       ...payload.config,
       buttons: payload.config.buttons.map((button) => ({
         ...button,
@@ -363,26 +504,21 @@ app.post('/api/admin/save', async (c) => {
         url: getSubredditLink(getSubredditNameFromUrl(button.url)),
       })),
       managedSubreddits: [...new Set(payload.config.managedSubreddits.map((name) => normalizeManagedSubredditName(name)!))],
-    };
+    });
     const encoded = encodeConfig(config);
-    if (JSON.stringify({ portalAdmin: true, portalConfig: encoded }).length > 2000) {
+    if (encoded.length > 1800) {
       return c.json({ error: 'Configuration is too large for Reddit post data. Remove unused assets or buttons.' }, 400);
     }
 
-    const adminPostId = toRedditPostId(context.postId);
-    if (!adminPostId) return c.json({ error: 'Invalid Reddit post ID.' }, 400);
-    const adminPost = await reddit.getPostById(adminPostId);
-    if (
-      normalizeSubredditName(adminPost.subredditName) !==
-      normalizeSubredditName(context.subredditName)
-    ) {
-      return c.json({ error: 'Admin panel does not belong to this subreddit.' }, 403);
+    await redis.set(CONFIG_KEY, encoded);
+    const currentPostId = toRedditPostId(context.postId);
+    if (currentPostId) {
+      const currentPost = await reddit.getPostById(currentPostId);
+      if (normalizeSubredditName(currentPost.subredditName) !== normalizeSubredditName(context.subredditName)) {
+        return c.json({ error: 'This post does not belong to the current subreddit.' }, 403);
+      }
+      await currentPost.setPostData(navigationPostData(config));
     }
-    const storedAdminData = await reddit.getPostData(adminPostId);
-    if (!isAdminPanelPostData(storedAdminData)) {
-      return c.json({ error: 'This post is not a valid admin panel.' }, 403);
-    }
-    await adminPost.setPostData({ portalAdmin: true, portalConfig: encoded, updatedAt: Date.now() });
 
     const existing = await getTargetPosts();
     const bySub = new Map(existing.map((item) => [item.subredditName.toLowerCase(), item]));
@@ -406,24 +542,21 @@ app.post('/api/admin/save', async (c) => {
               });
               continue;
             }
-            const storedTargetData = await reddit.getPostData(current.postId);
-            if (!toRedditPostId(storedTargetData?.portalAdminPostId)) {
-              results.push({
-                subredditName,
-                status: 'error',
-                error: 'Stored post is not linked to an admin panel. No changes were made.',
-              });
-              continue;
-            }
-            await post.setPostData({ portalAdminPostId: adminPostId });
+            await post.setPostData({
+              ...navigationPostData(config),
+              ...(currentPostId ? { portalAdminPostId: currentPostId } : {}),
+            });
             results.push({ subredditName, status: 'updated', postId: current.postId });
           } catch (error) {
             console.warn('Managed navigation post is stale; recreating it.', current.postId, error);
             const post = await reddit.submitCustomPost({
               subredditName,
-              title: '\u200B',
+              title: EXAMPLE_POST_TITLE,
               entry: 'default',
-              postData: { portalAdminPostId: adminPostId },
+              postData: {
+                ...navigationPostData(config),
+                ...(currentPostId ? { portalAdminPostId: currentPostId } : {}),
+              },
             });
             bySub.set(subredditName.toLowerCase(), { subredditName, postId: post.id });
             results.push({ subredditName, status: 'created', postId: post.id });
@@ -431,9 +564,12 @@ app.post('/api/admin/save', async (c) => {
         } else {
           const post = await reddit.submitCustomPost({
             subredditName,
-            title: '\u200B',
+            title: EXAMPLE_POST_TITLE,
             entry: 'default',
-            postData: { portalAdminPostId: adminPostId },
+            postData: {
+              ...navigationPostData(config),
+              ...(currentPostId ? { portalAdminPostId: currentPostId } : {}),
+            },
           });
           bySub.set(subredditName.toLowerCase(), { subredditName, postId: post.id });
           results.push({ subredditName, status: 'created', postId: post.id });
@@ -448,6 +584,7 @@ app.post('/api/admin/save', async (c) => {
       config.managedSubreddits.some((name) => name.toLowerCase() === item.subredditName.toLowerCase())
     );
     await saveTargetPosts(nextTargets);
+    await sendRealtime({ type: 'config-updated', updatedAt: Date.now() });
     return c.json({ ok: true, config, targets: nextTargets, results });
   } catch (error) {
     console.error('Failed to save admin config', error);
@@ -472,8 +609,8 @@ const isUploadId = (value?: string): boolean =>
 
 app.post('/api/admin/upload-asset/chunk', async (c) => {
   try {
-    if (!(await requireAdminPanelAccess())) {
-      return c.json({ error: 'Top-moderator or delegated moderator access required.' }, 403);
+    if (!(await requireModeratorAccess())) {
+      return c.json({ error: 'Moderator access is required to upload media.' }, 403);
     }
 
     const payload = await c.req.json<{
@@ -535,8 +672,8 @@ app.post('/api/admin/upload-asset/chunk', async (c) => {
 
 app.post('/api/admin/upload-asset/finalize', async (c) => {
   try {
-    if (!(await requireAdminPanelAccess())) {
-      return c.json({ error: 'Top-moderator or delegated moderator access required.' }, 403);
+    if (!(await requireModeratorAccess())) {
+      return c.json({ error: 'Moderator access is required to upload media.' }, 403);
     }
 
     const payload = await c.req.json<{ uploadId?: string }>();
@@ -603,8 +740,8 @@ app.post('/api/admin/upload-asset/finalize', async (c) => {
 
 app.post('/api/admin/upload-asset', async (c) => {
   try {
-    if (!(await requireAdminPanelAccess())) {
-      return c.json({ error: 'Top-moderator or delegated moderator access required.' }, 403);
+    if (!(await requireModeratorAccess())) {
+      return c.json({ error: 'Moderator access is required to upload media.' }, 403);
     }
 
     const payload = await c.req.json<{ dataUrl?: string; type?: 'image' | 'gif' }>();
@@ -651,17 +788,10 @@ app.post('/api/moderator/create-post', async (c) => {
   try {
     const subredditName = context.subredditName;
     if (!subredditName || !(await isCurrentUserModerator(subredditName))) {
-      return c.json({ error: 'Top-moderator or delegated moderator access required.' }, 403);
+      return c.json({ error: 'Moderator access is required.' }, 403);
     }
 
-    const adminPostId = toRedditPostId(await redis.get(ADMIN_POST_KEY) ?? undefined);
-    const post = await reddit.submitCustomPost({
-      subredditName,
-      title: '\u200B',
-      entry: 'default',
-      ...(adminPostId ? { postData: { portalAdminPostId: adminPostId } } : {}),
-    });
-
+    const post = await createNavigationPost(subredditName);
     return c.json({
       permalink: post.permalink,
     });
@@ -674,61 +804,12 @@ app.post('/api/moderator/create-post', async (c) => {
   }
 });
 
-/*
- * Subreddit moderator menu action.
- *
- * Reddit already restricts this menu item to moderators through
- * devvit.json (forUserType: moderator). Keep this endpoint minimal so
- * the menu request does not perform an unnecessary moderator lookup
- * before submitCustomPost().
- *
- * Menu endpoints return HTTP 200 with a UiResponse on handled errors so
- * the Devvit bridge can display our toast instead of a generic gateway error.
- */
-app.post('/internal/menu/create-admin', async (c) => {
+app.post('/internal/menu/create-post', async (c) => {
   try {
     await c.req.json<MenuItemRequest>().catch(() => ({}));
     const { subredditName } = context;
-    if (!subredditName || !(await isCurrentUserSubredditOwner(subredditName))) {
-      return c.json<UiResponse>({ showToast: 'Only this subreddit’s top moderator can create the admin panel.' });
-    }
-    const existing = await redis.get(ADMIN_POST_KEY);
-    if (existing) {
-      try {
-        const oldAdminPost = await reddit.getPostById(existing as RedditPostId);
-        await oldAdminPost.remove(false);
-        console.log('Removed previous admin panel ' + existing + ' from r/' + subredditName);
-      } catch (error) {
-        console.warn('Previous admin panel could not be removed; continuing with a fresh panel.', error);
-      }
-      await redis.del(ADMIN_POST_KEY);
-    }
-
-    const config = getDefaultAdminConfig();
-    const post = await reddit.submitCustomPost({
-      subredditName,
-      title: '\u200B',
-      entry: 'admin',
-      postData: { portalAdmin: true, portalConfig: encodeConfig(config), updatedAt: Date.now() },
-    });
-
-    await redis.set(ADMIN_POST_KEY, post.id);
-    console.log('Created admin panel custom post ' + post.id + ' in r/' + subredditName);
-    return c.json<UiResponse>({ showToast: 'Admin panel created in the test subreddit.' });
-  } catch (error) {
-    console.error('Failed to create admin panel:', error);
-    return c.json<UiResponse>({ showToast: 'Failed to create the admin configuration panel.' });
-  }
-});
-
-app.post('/internal/menu/create-post', async (c) => {
-  try {
-    const _input = await c.req.json<MenuItemRequest>().catch(() => ({}));
-
-    const { subredditName } = context;
 
     if (!subredditName) {
-      console.error('Create post menu action: subredditName missing from Devvit context');
       return c.json<UiResponse>({
         showToast: 'Reddit did not provide the subreddit context. Please try again.',
       });
@@ -737,37 +818,35 @@ app.post('/internal/menu/create-post', async (c) => {
       return c.json<UiResponse>({ showToast: 'Moderator access is required.' });
     }
 
-    console.log('Create post menu action received for r/' + subredditName);
-
-    const adminPostId = toRedditPostId(await redis.get(ADMIN_POST_KEY) ?? undefined);
-    const post = await reddit.submitCustomPost({
-      subredditName,
-      title: '\u200B',
-      entry: 'default',
-      ...(adminPostId ? { postData: { portalAdminPostId: adminPostId } } : {}),
-    });
-
-    console.log('Created community navigation custom post ' + post.id + ' in r/' + subredditName);
-
-    /*
-     * submitCustomPost() returns Reddit's relative permalink. The Devvit
-     * menu bridge passes navigateTo() to UIClient, which requires an
-     * absolute URL, so do not pass the relative permalink directly.
-     *
-     * Creation itself succeeded. Keep the menu action successful and let
-     * the user open the created post from the subreddit feed.
-     */
+    const post = await ensureExamplePost(subredditName);
     return c.json<UiResponse>({
-      showToast: 'Example post created.',
+      showToast: `Example post ready: ${post.permalink}`,
     });
   } catch (error) {
     console.error('Failed to create example post from subreddit menu:', error);
-
     return c.json<UiResponse>({
       showToast: 'Failed to create the example post. Please try again.',
     });
   }
 });
+
+const handleInstallOrUpgrade = async (c: { req: { json: <T>() => Promise<T> }; json: (body: TriggerResponse, status?: number) => Response }) => {
+  try {
+    await c.req.json().catch(() => ({}));
+    const { subredditName } = context;
+    if (!subredditName) {
+      return c.json({}, 200);
+    }
+    await ensureExamplePost(subredditName);
+    return c.json({}, 200);
+  } catch (error) {
+    console.error('Failed to create the example post on install/upgrade', error);
+    return c.json({}, 200);
+  }
+};
+
+app.post('/internal/triggers/on-app-install', handleInstallOrUpgrade);
+app.post('/internal/triggers/on-app-upgrade', handleInstallOrUpgrade);
 
 serve({
   fetch: app.fetch,
