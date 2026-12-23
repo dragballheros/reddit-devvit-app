@@ -99,6 +99,30 @@ try {
       await context.close();
     }
   }
+
+  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  for (const effect of ['fire', 'water', 'petals', 'glass', 'light']) {
+    const context = await browser.newContext({ ...devices['iPhone 14 Pro Max'] });
+    const page = await context.newPage();
+    await page.route('**/api/runtime-config', (route) => route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        config: {
+          welcomeGif: '/welcome.png',
+          welcomeGifVariants: ['/welcome.png'],
+          welcomeTransition: effect,
+          welcomeTransitionLoop: true,
+          buttons: [],
+        },
+        isModerator: false,
+      }),
+    }));
+    await page.route('**/welcome.png', (route) => route.fulfill({ contentType: 'image/png', body: pixel }));
+    await page.goto(`http://127.0.0.1:${port}/expanded.html`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(2500);
+    assertFits(await measure(page), `iPhone 14 Pro Max ${effect} mid-transition`);
+    await context.close();
+  }
   console.log('WEBKIT_LAYOUT_CHECK_PASS');
 } finally {
   await browser.close();

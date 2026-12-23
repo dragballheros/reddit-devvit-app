@@ -34,12 +34,30 @@ export type ManagedAsset = { id: string; name: string; url: string; type: 'image
 
 export type WelcomeGifFit = 'natural' | 'canvas';
 export type BackgroundStyle = 'petals' | 'custom';
+export type WelcomeTransition = 'default' | 'fire' | 'water' | 'petals' | 'glass' | 'light' | 'random';
+export type WelcomeEffectName = Exclude<WelcomeTransition, 'default' | 'random'>;
+
+export const WELCOME_TRANSITIONS: WelcomeTransition[] = ['default', 'fire', 'water', 'petals', 'glass', 'light', 'random'];
+export const WELCOME_EFFECTS: WelcomeEffectName[] = ['fire', 'water', 'petals', 'glass', 'light'];
+
+export const sanitizeWelcomeTransition = (value: unknown): WelcomeTransition =>
+  typeof value === 'string' && (WELCOME_TRANSITIONS as string[]).includes(value)
+    ? value as WelcomeTransition
+    : 'default';
+
+export const resolveWelcomeEffect = (transition: WelcomeTransition, random: () => number = Math.random): WelcomeEffectName | 'default' => {
+  if (transition === 'random') return WELCOME_EFFECTS[Math.floor(random() * WELCOME_EFFECTS.length)] ?? 'fire';
+  if (transition === 'default') return 'default';
+  return transition;
+};
 
 export type AdminConfig = {
   version: 1;
   welcomeGif?: string;
   welcomeGifVariants?: string[];
   welcomeGifFitByUrl?: Record<string, WelcomeGifFit>;
+  welcomeTransition?: WelcomeTransition;
+  welcomeTransitionLoop?: boolean;
   backgroundStyle?: BackgroundStyle;
   customBackground?: string;
   buttons: ManagedButton[];
@@ -58,6 +76,8 @@ export type AppConfig = {
   welcomeGif?: string;
   welcomeGifVariants?: string[];
   welcomeGifFitByUrl?: Record<string, WelcomeGifFit>;
+  welcomeTransition?: WelcomeTransition;
+  welcomeTransitionLoop?: boolean;
   backgroundStyle?: BackgroundStyle;
   customBackground?: string;
   buttons?: ManagedButton[];
@@ -243,6 +263,8 @@ export const sanitizeAdminConfigMedia = (config: AdminConfig): AdminConfig => {
     welcomeGif: welcomeGifVariants[0],
     welcomeGifVariants,
     welcomeGifFitByUrl,
+    welcomeTransition: sanitizeWelcomeTransition(config.welcomeTransition),
+    welcomeTransitionLoop: config.welcomeTransitionLoop === true,
     customBackground: sanitizeMediaUrl(config.customBackground),
     backgroundStyle: sanitizeMediaUrl(config.customBackground) ? (config.backgroundStyle ?? 'custom') : 'petals',
     assets: (config.assets ?? []).filter((asset) => isRedditHostedMediaUrl(asset.url)),
@@ -273,6 +295,8 @@ export const getDemoAdminConfig = (): AdminConfig => ({
   welcomeGif: undefined,
   welcomeGifVariants: [],
   welcomeGifFitByUrl: {},
+  welcomeTransition: 'default',
+  welcomeTransitionLoop: false,
   backgroundStyle: 'petals',
   customBackground: undefined,
   managedSubreddits: [],

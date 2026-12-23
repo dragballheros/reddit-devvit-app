@@ -6,6 +6,8 @@ import {
   normalizeManagedSubredditName,
   resolveRuntimeAdminPostId,
   sanitizeAdminConfigMedia,
+  sanitizeWelcomeTransition,
+  resolveWelcomeEffect,
   getDemoAdminConfig,
   getMonogram,
   isUnconfiguredAdminConfig,
@@ -71,6 +73,14 @@ assert.equal(sanitized.backgroundStyle, 'petals');
 assert.equal(sanitized.assets.length, 1);
 assert.equal(sanitized.buttons[0]?.icon, undefined);
 assert.equal(sanitized.buttons[0]?.background, 'https://i.redd.it/bg.png');
+assert.equal(sanitized.welcomeTransition, 'default');
+assert.equal(sanitized.welcomeTransitionLoop, false);
+assert.equal(sanitizeWelcomeTransition('fire'), 'fire');
+assert.equal(sanitizeWelcomeTransition('nope'), 'default');
+assert.equal(resolveWelcomeEffect('water'), 'water');
+assert.equal(resolveWelcomeEffect('random', () => 0), 'fire');
+assert.equal(getDemoAdminConfig().welcomeTransition, 'default');
+assert.equal(getDemoAdminConfig().welcomeTransitionLoop, false);
 
 const server = await readFile(new URL('../src/server/index.ts', import.meta.url), 'utf8');
 const route = (path, method = 'post') => {

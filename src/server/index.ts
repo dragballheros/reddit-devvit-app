@@ -220,6 +220,8 @@ const effectiveConfig = (admin?: AdminConfig): AppConfig =>
             ? [admin.welcomeGif]
             : undefined,
         welcomeGifFitByUrl: admin.welcomeGifFitByUrl,
+        welcomeTransition: admin.welcomeTransition ?? 'default',
+        welcomeTransitionLoop: admin.welcomeTransitionLoop === true,
         backgroundStyle: admin.backgroundStyle ?? 'petals',
         customBackground: admin.customBackground,
         buttons: admin.buttons,

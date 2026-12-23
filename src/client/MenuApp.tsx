@@ -12,10 +12,15 @@ import {
   getMonogram,
   getSubredditTitle,
   normalizeSubredditName,
+  resolveWelcomeEffect,
+  sanitizeWelcomeTransition,
+  type WelcomeEffectName,
 } from '../shared/subreddit';
 import { AdminApp } from './admin';
 import { readClientContext } from './safeContext';
 import { publishActivity, useLivePresence } from './useLivePresence';
+import { WelcomeEffectLayer } from './WelcomeEffectLayer';
+import { prefersReducedMotion, WELCOME_BURST_MS } from './welcomeEffects';
 
 const INTRO_DURATION_MS = 1900;
 const INLINE_PAGE_SIZE = 3;
@@ -147,7 +152,9 @@ type MenuAppProps = {
 
 export const MenuApp = ({ mode }: MenuAppProps) => {
   const client = readClientContext();
-  const [isIntroHidden, setIsIntroHidden] = useState(false);
+  const [introStage, setIntroStage] = useState<'hold' | 'burst' | 'done'>('hold');
+  const [playedEffect, setPlayedEffect] = useState<WelcomeEffectName | 'default'>('default');
+  const [reducedMotion, setReducedMotion] = useState(false);
   const [config, setConfig] = useState(APP_CONFIG);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [isModerator, setIsModerator] = useState(false);
@@ -216,15 +223,33 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
   const currentSubredditName = normalizeSubredditName(client.subredditName);
 
   useEffect(() => {
+    setReducedMotion(prefersReducedMotion());
+  }, []);
+
+  useEffect(() => {
+    if (!configLoaded) return;
     if (!hasWelcomeGif) {
-      setIsIntroHidden(true);
+      setIntroStage('done');
       return;
     }
 
-    setIsIntroHidden(false);
-    const timer = setTimeout(() => setIsIntroHidden(true), INTRO_DURATION_MS);
-    return () => clearTimeout(timer);
-  }, [hasWelcomeGif]);
+    const effect = reducedMotion ? 'default' : resolveWelcomeEffect(sanitizeWelcomeTransition(config.welcomeTransition));
+    setPlayedEffect(effect);
+    setIntroStage('hold');
+    const timer = window.setTimeout(() => {
+      setIntroStage(effect === 'default' ? 'done' : 'burst');
+    }, INTRO_DURATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [configLoaded, hasWelcomeGif, config.welcomeTransition, reducedMotion]);
+
+  useEffect(() => {
+    if (introStage !== 'burst') return;
+    const timer = window.setTimeout(() => setIntroStage('done'), WELCOME_BURST_MS + 80);
+    return () => window.clearTimeout(timer);
+  }, [introStage]);
+
+  const isIntroHidden = introStage === 'done';
+  const showAmbient = introStage === 'done' && playedEffect !== 'default' && config.welcomeTransitionLoop === true && !reducedMotion;
 
   const portals = useMemo(() => {
     if (!configLoaded) return [];
@@ -313,7 +338,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
 
   return (
     <AppErrorBoundary>
-      <div className={`app ${isInline ? 'app--inline' : 'app--expanded'} ${isIntroHidden ? 'app--ready' : 'app--intro'} ${configLoaded ? '' : 'app--config-loading'} ${isAndroid ? 'app--android' : ''}`}>
+      <div className={`app ${isInline ? 'app--inline' : 'app--expanded'} ${introStage === 'done' ? 'app--ready' : introStage === 'burst' ? 'app--revealing' : 'app--intro'} ${configLoaded ? '' : 'app--config-loading'} ${isAndroid ? 'app--android' : ''}`}>
       <section className={`menu menu--${config.backgroundStyle ?? 'petals'}`}>
         <div className="menu__overlay" />
         <div className="menu__content">
@@ -334,6 +359,9 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
               </div>
             )}
           </div>
+          {showAmbient && (
+            <WelcomeEffectLayer effect={playedEffect} mode="ambient" className="menu-effect" />
+          )}
           <header className="menu__header">
             <div className="menu__header-copy">
               <p className="menu__eyebrow">{subredditLabel}</p>
@@ -390,7 +418,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
       </section>
 
       {hasWelcomeGif && (
-        <section className={`intro ${isIntroHidden ? 'intro--hidden' : ''}`}>
+        <section className={`intro ${introStage === 'burst' ? 'intro--revealing' : ''} ${isIntroHidden ? 'intro--hidden' : ''}`}>
           <img
             className="intro__media intro__media--wide"
             src={sessionGifSrc}
@@ -398,7 +426,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
             loading="eager"
             decoding="sync"
             fetchPriority="high"
-            onError={() => setIsIntroHidden(true)}
+            onError={() => setIntroStage('done')}
             style={{
               objectFit: config.introGifFit,
               ...(sessionGifFit === 'canvas'
@@ -422,6 +450,9 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
               </span>
             ))}
           </div>
+          {introStage === 'burst' && playedEffect !== 'default' && (
+            <WelcomeEffectLayer effect={playedEffect} mode="burst" className="intro__effect" onDone={() => setIntroStage('done')} />
+          )}
         </section>
       )}
       </div>
