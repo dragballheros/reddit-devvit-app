@@ -115,25 +115,27 @@ const PortalButton = ({
       <span className="portal-button__sheen" aria-hidden="true" />
       <span className="portal-button__rim" aria-hidden="true" />
       <span className="portal-button__vignette" aria-hidden="true" />
-      <span className="portal-button__icon-shell" aria-hidden="true">
-        {icon ? (
-          <img
-            className="portal-button__icon"
-            src={icon}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={(event) => {
-              event.currentTarget.style.display = 'none';
-              const fallback = event.currentTarget.nextElementSibling;
-              if (fallback instanceof HTMLElement) fallback.hidden = false;
-            }}
-          />
-        ) : null}
-        <span className="portal-button__icon-monogram" hidden={Boolean(icon)}>{label === 'Subreddit Menu' ? '☰' : getMonogram(label)}</span>
-      </span>
-      <span className="portal-button__content">
-        <span className="portal-button__label">{label}</span>
+      <span className="portal-button__foreground">
+        <span className="portal-button__icon-shell" aria-hidden="true">
+          {icon ? (
+            <img
+              className="portal-button__icon"
+              src={icon}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              onError={(event) => {
+                event.currentTarget.style.display = 'none';
+                const fallback = event.currentTarget.nextElementSibling;
+                if (fallback instanceof HTMLElement) fallback.hidden = false;
+              }}
+            />
+          ) : null}
+          <span className="portal-button__icon-monogram" hidden={Boolean(icon)}>{label === 'Subreddit Menu' ? '☰' : getMonogram(label)}</span>
+        </span>
+        <span className="portal-button__content">
+          <span className="portal-button__label">{label}</span>
+        </span>
       </span>
     </button>
   );
@@ -317,10 +319,9 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
             <div className="menu__header-copy">
               <p className="menu__eyebrow">{subredditLabel}</p>
               <h1 className="menu__title">Welcome {client.username ?? 'traveler'}</h1>
-              <p className="menu__explainer">Tap a community to visit it</p>
               <p className="menu__presence" aria-live="polite">
                 <span className={`menu__live-dot${presence.live ? ' menu__live-dot--on' : ''}`} />
-                {presence.count > 0 ? `${presence.count} here now` : 'Live community menu'}
+                {presence.count > 0 ? `${presence.count} here now` : 'Tap a community to visit it'}
                 {presence.activity ? ` · ${presence.activity}` : ''}
               </p>
             </div>

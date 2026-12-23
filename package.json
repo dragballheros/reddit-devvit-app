@@ -13,7 +13,8 @@
     "test:community-isolation": "node --experimental-strip-types scripts/test-community-isolation.mjs",
     "test:media-audit": "node scripts/test-media-audit.mjs",
     "test:inline-scroll": "node scripts/test-inline-scroll.mjs",
-    "test": "npm run test:community-isolation && npm run test:media-audit && npm run build && npm run test:inline-scroll"
+    "test:webkit-layout": "node scripts/test-webkit-layout.mjs",
+    "test": "npm run test:community-isolation && npm run test:media-audit && npm run build && npm run test:inline-scroll && npm run test:webkit-layout"
   },
   "engines": {
     "node": ">=24.0.0"
@@ -32,6 +33,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.1.1",
     "devvit": "0.14.7",
+    "playwright": "^1.66.1",
     "puppeteer-core": "^26.3.0",
     "typescript": "6.0.3",
     "vite": "8.3.1"

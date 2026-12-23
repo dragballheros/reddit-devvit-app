@@ -12,14 +12,18 @@
 
 html, body, #root {
   width: 100%;
+  max-width: 100%;
   min-height: 100%;
   height: 100%;
   margin: 0;
   background: #000;
+  overflow-x: clip;
+  box-sizing: border-box;
 }
 
 body {
   overflow: hidden;
+  overflow-x: clip;
   overscroll-behavior: auto;
   touch-action: pan-y;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -31,16 +35,20 @@ button { font: inherit; }
 .app {
   position: relative;
   width: 100%;
+  max-width: 100%;
   min-height: 100%;
   height: 100%;
   overflow: hidden;
+  overflow-x: clip;
   overscroll-behavior: auto;
   touch-action: pan-y;
   background: #000;
+  box-sizing: border-box;
 }
 
 .app--expanded {
   overflow: auto;
+  overflow-x: clip;
   touch-action: auto;
 }
 
@@ -51,6 +59,8 @@ button { font: inherit; }
   justify-content: center;
   align-items: center;
   overflow: hidden;
+  overflow-x: clip;
+  max-width: 100%;
   background:
     radial-gradient(circle at 18% 18%, rgba(255, 74, 196, 0.34), transparent 30%),
     radial-gradient(circle at 82% 22%, rgba(92, 123, 255, 0.30), transparent 32%),
@@ -120,12 +130,23 @@ button { font: inherit; }
   position: relative;
   z-index: 2;
   width: 100%;
+  max-width: 100%;
   height: 100%;
-  padding: 24px 18px;
+  padding:
+    calc(24px + env(safe-area-inset-top))
+    calc(18px + env(safe-area-inset-right))
+    calc(24px + env(safe-area-inset-bottom))
+    calc(18px + env(safe-area-inset-left));
   display: flex;
   flex-direction: column;
   gap: 16px;
   overflow: hidden;
+  overflow-x: clip;
+  box-sizing: border-box;
+}
+
+.app--expanded .menu__content {
+  padding-top: calc(64px + env(safe-area-inset-top));
 }
 
 .menu__background-layer {
@@ -247,14 +268,6 @@ button { font: inherit; }
   min-width: 0;
   flex: 1 1 auto;
   text-align: center;
-}
-
-.menu__explainer {
-  margin: 8px 0 0;
-  color: rgba(255, 255, 255, 0.86);
-  font-size: 0.86rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
 }
 
 .menu__presence {
@@ -379,6 +392,8 @@ button { font: inherit; }
   flex-direction: column;
   gap: 10px;
   overflow: hidden;
+  overflow-x: clip;
+  max-width: 100%;
   padding: 10px 8px 14px;
   background: rgba(0, 0, 0, 0.12);
   border-radius: 24px;
@@ -391,29 +406,28 @@ button { font: inherit; }
 .portal-button {
   --portal-accent: #fff;
   --portal-index: 0;
-  --portal-tilt-x: 0deg;
-  --portal-tilt-y: 0deg;
   position: relative;
   isolation: isolate;
   flex: 0 0 var(--portal-height);
   width: 100%;
+  max-width: 100%;
   min-height: var(--portal-height);
-  padding: 0 24px 0 0;
+  padding: 0 16px 0 0;
   display: flex;
   align-items: center;
   overflow: hidden;
+  overflow-x: clip;
   border: 0;
-  border-radius: 26px;
-  background: rgba(255, 255, 255, 0.06);
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.04);
   color: white;
   cursor: pointer;
   text-align: left;
+  box-sizing: border-box;
   box-shadow:
-    0 16px 34px rgba(0, 0, 0, 0.38),
-    0 2px 0 rgba(255, 255, 255, 0.08),
-    0 0 24px color-mix(in srgb, var(--portal-accent) 16%, transparent);
-  transform: perspective(900px) rotateX(var(--portal-tilt-x)) rotateY(var(--portal-tilt-y)) translateZ(0);
-  transform-style: preserve-3d;
+    0 10px 22px rgba(0, 0, 0, 0.28),
+    0 0 16px color-mix(in srgb, var(--portal-accent) 12%, transparent);
+  transform: none;
   transition: transform 180ms ease, box-shadow 180ms ease;
 }
 
@@ -429,32 +443,29 @@ button { font: inherit; }
 .portal-button__glass {
   z-index: 2;
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.04) 38%, rgba(8, 10, 22, 0.28)),
-    color-mix(in srgb, var(--portal-accent) 10%, transparent);
-  backdrop-filter: blur(16px) saturate(1.45);
-  -webkit-backdrop-filter: blur(16px) saturate(1.45);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.02) 42%, rgba(8, 10, 22, 0.16)),
+    color-mix(in srgb, var(--portal-accent) 6%, transparent);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.55),
-    inset 0 -18px 28px rgba(0, 0, 0, 0.22),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -10px 18px rgba(0, 0, 0, 0.16);
 }
 
 .portal-button__sheen {
   z-index: 3;
-  background: linear-gradient(115deg, transparent 18%, rgba(255, 255, 255, 0.34) 46%, transparent 62%);
+  background: linear-gradient(115deg, transparent 28%, rgba(255, 255, 255, 0.16) 48%, transparent 64%);
   background-size: 220% 100%;
-  mix-blend-mode: screen;
-  opacity: 0.72;
+  opacity: 0.45;
   animation: portal-sheen 5.6s ease-in-out infinite;
   animation-delay: calc(var(--portal-index) * -0.45s);
 }
 
 .portal-button__rim {
-  z-index: 5;
+  z-index: 4;
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.42),
-    inset 0 0 18px color-mix(in srgb, var(--portal-accent) 28%, transparent),
-    inset 0 10px 18px rgba(255, 255, 255, 0.12);
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+    inset 0 0 10px color-mix(in srgb, var(--portal-accent) 16%, transparent);
 }
 
 .portal-button::before {
@@ -476,15 +487,25 @@ button { font: inherit; }
 .portal-button::after {
   content: "";
   position: absolute;
-  left: 8%;
-  right: 8%;
+  left: 10%;
+  right: 10%;
   top: 1px;
-  height: 42%;
+  height: 36%;
   z-index: 4;
   pointer-events: none;
-  border-radius: 26px 26px 40% 40%;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0));
-  opacity: 0.7;
+  border-radius: 22px 22px 40% 40%;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0));
+  opacity: 0.55;
+}
+
+.portal-button__foreground {
+  position: relative;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .portal-button__background {
@@ -519,15 +540,15 @@ button { font: inherit; }
   position: absolute;
   inset: 0;
   z-index: 3;
+  pointer-events: none;
   background:
-    linear-gradient(90deg, rgba(4, 6, 16, 0.72) 0%, rgba(4, 6, 16, 0.38) 28%, rgba(4, 6, 16, 0.16) 58%, rgba(4, 6, 16, 0.46) 100%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.28)),
-    radial-gradient(circle at 16% 50%, color-mix(in srgb, var(--portal-accent) 22%, transparent), transparent 30%);
+    linear-gradient(90deg, rgba(4, 6, 16, 0.42) 0%, rgba(4, 6, 16, 0.18) 32%, rgba(4, 6, 16, 0.08) 62%, rgba(4, 6, 16, 0.28) 100%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.16));
 }
 
 .portal-button__icon-shell {
   position: relative;
-  z-index: 6;
+  z-index: 8;
   flex: 0 0 clamp(52px, 7.4vw, 78px);
   width: clamp(52px, 7.4vw, 78px);
   height: clamp(52px, 7.4vw, 78px);
@@ -572,7 +593,7 @@ button { font: inherit; }
 
 .portal-button__content {
   position: relative;
-  z-index: 6;
+  z-index: 8;
   min-width: 0;
   flex: 1 1 auto;
   display: flex;
@@ -607,17 +628,17 @@ button { font: inherit; }
 .portal-button:hover,
 .portal-button:focus-visible {
   outline: none;
-  --portal-tilt-x: 4deg;
-  --portal-tilt-y: -5deg;
-  transform: perspective(900px) rotateX(var(--portal-tilt-x)) rotateY(var(--portal-tilt-y)) translateY(-2px) scale(1.01);
+  transform: translateY(-1px);
   box-shadow:
-    0 22px 42px rgba(0, 0, 0, 0.46),
-    0 0 34px color-mix(in srgb, var(--portal-accent) 30%, transparent);
+    0 14px 28px rgba(0, 0, 0, 0.34),
+    0 0 22px color-mix(in srgb, var(--portal-accent) 22%, transparent);
 }
 
-.portal-button:hover .portal-button__background,
-.portal-button:focus-visible .portal-button__background {
-  transform: scale(1.06) translate3d(1.2%, -0.6%, 0);
+@media (hover: hover) and (pointer: fine) {
+  .portal-button:hover,
+  .portal-button:focus-visible {
+    transform: translateY(-1px) scale(1.005);
+  }
 }
 
 .portal-button:disabled {
@@ -626,9 +647,7 @@ button { font: inherit; }
 }
 
 .portal-button:active {
-  --portal-tilt-x: 1deg;
-  --portal-tilt-y: 2deg;
-  transform: perspective(900px) rotateX(var(--portal-tilt-x)) rotateY(var(--portal-tilt-y)) scale(0.985);
+  transform: scale(0.99);
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -828,11 +847,17 @@ button { font: inherit; }
 
   .menu__content {
     width: 100%;
+    max-width: 100%;
     height: 100%;
     padding:
       calc(16px + env(safe-area-inset-top))
-      12px
-      calc(12px + env(safe-area-inset-bottom));
+      calc(12px + env(safe-area-inset-right))
+      calc(12px + env(safe-area-inset-bottom))
+      calc(12px + env(safe-area-inset-left));
+  }
+
+  .app--expanded .menu__content {
+    padding-top: calc(68px + env(safe-area-inset-top));
   }
 
   .menu__content::before {
