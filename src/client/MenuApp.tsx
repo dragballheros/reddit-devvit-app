@@ -5,7 +5,6 @@ import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useM
 import {
   APP_CONFIG,
   getSubredditAboutLink,
-  getSubredditLabel,
   getSubredditLink,
   getSubredditNameFromUrl,
   getDemoAdminConfig,
@@ -156,6 +155,8 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
   const [playedEffect, setPlayedEffect] = useState<WelcomeEffectName | 'default'>('default');
   const [reducedMotion, setReducedMotion] = useState(false);
   const [config, setConfig] = useState(APP_CONFIG);
+  const [viewerUsername, setViewerUsername] = useState<string | null>(null);
+  const [runtimeSubredditName, setRuntimeSubredditName] = useState<string | null>(null);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [isModerator, setIsModerator] = useState(false);
   const [channel, setChannel] = useState<string | null>(null);
@@ -167,10 +168,12 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
   const loadConfig = useCallback(() => {
     fetch('/api/runtime-config')
       .then((response) => response.json())
-      .then((payload: { config?: typeof APP_CONFIG; isModerator?: boolean; channel?: string | null }) => {
+      .then((payload: { config?: typeof APP_CONFIG; isModerator?: boolean; channel?: string | null; username?: string | null; subredditName?: string | null }) => {
         if (payload.config) setConfig(payload.config);
         setIsModerator(Boolean(payload.isModerator));
         setChannel(payload.channel ?? null);
+        setViewerUsername(payload.username?.trim() || null);
+        setRuntimeSubredditName(payload.subredditName?.trim() || null);
         setConfigLoaded(true);
       })
       .catch((error) => {
@@ -218,9 +221,11 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
   );
   const sessionGifFit = config.welcomeGifFitByUrl?.[sessionGifSrc] ?? 'natural';
 
-  const subredditTitle = getSubredditTitle(client.subredditName);
-  const subredditLabel = getSubredditLabel(client.subredditName);
-  const currentSubredditName = normalizeSubredditName(client.subredditName);
+  const activeSubredditName = runtimeSubredditName || client.subredditName;
+  const subredditTitle = getSubredditTitle(activeSubredditName);
+  const subredditLabel = activeSubredditName ? getSubredditTitle(activeSubredditName) : 'Community';
+  const currentSubredditName = normalizeSubredditName(activeSubredditName);
+  const greeting = viewerUsername ? `Welcome, u/${viewerUsername}` : 'Welcome traveler';
 
   useEffect(() => {
     setReducedMotion(prefersReducedMotion());
@@ -365,7 +370,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
           <header className="menu__header">
             <div className="menu__header-copy">
               <p className="menu__eyebrow">{subredditLabel}</p>
-              <h1 className="menu__title">Welcome {client.username ?? 'traveler'}</h1>
+              <h1 className="menu__title" title={greeting}>{greeting}</h1>
               <p className="menu__presence" aria-live="polite">
                 <span className={`menu__live-dot${presence.live ? ' menu__live-dot--on' : ''}`} />
                 {presence.count > 0 ? `${presence.count} here now` : 'Tap a community to visit it'}

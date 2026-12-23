@@ -240,6 +240,23 @@ const getCurrentUsername = async (): Promise<string | undefined> => {
   return user?.username?.trim().toLowerCase() || context.username?.trim().toLowerCase() || undefined;
 };
 
+const resolveViewerUsername = async (): Promise<string | null> => {
+  try {
+    const current = (await reddit.getCurrentUsername())?.trim();
+    if (current) return current;
+  } catch (error) {
+    console.warn('Could not read the current username', error);
+  }
+  try {
+    if (!context.userId) return null;
+    const user = await reddit.getUserById(context.userId);
+    return user?.username?.trim() || null;
+  } catch (error) {
+    console.warn('Could not look up the viewer username', error);
+    return null;
+  }
+};
+
 const getDelegatedAdminsKey = (subredditName: string) =>
   `${DELEGATED_ADMINS_PREFIX}${normalizeSubredditName(subredditName)}`;
 
@@ -420,7 +437,7 @@ app.get('/api/runtime-config', async (c) => {
   try {
     const loadedConfig = await getRuntimeConfig();
     const adminConfig = await hydrateConfigIcons(loadedConfig);
-    const subredditName = context.subredditName;
+    const subredditName = context.subredditName?.trim() || null;
     const isModerator = subredditName ? await isCurrentUserModerator(subredditName) : false;
     const presence = context.postId ? await readPresence(context.postId) : { count: 0, names: [] };
     return c.json({
@@ -429,10 +446,12 @@ app.get('/api/runtime-config', async (c) => {
       isModerator,
       presence,
       channel: realtimeChannel(context.postId) ?? null,
+      username: await resolveViewerUsername(),
+      subredditName,
     });
   } catch (error) {
     console.error('Failed to load runtime community navigation config', error);
-    return c.json({ config: APP_CONFIG, adminPostId: null, isModerator: false, presence: { count: 0, names: [] }, channel: null });
+    return c.json({ config: APP_CONFIG, adminPostId: null, isModerator: false, presence: { count: 0, names: [] }, channel: null, username: null, subredditName: context.subredditName?.trim() || null });
   }
 });
 

@@ -51,6 +51,79 @@ const measure = (page) => page.evaluate(() => {
   };
 });
 
+const assertGlassCoversCards = async (page, label) => {
+  const cards = await page.evaluate(() => {
+    const insetPx = (value) => {
+      const parsed = Number.parseFloat(value);
+      return Number.isFinite(parsed) ? parsed : Number.NaN;
+    };
+    return [...document.querySelectorAll('.portal-button')].map((button, index) => {
+      const box = button.getBoundingClientRect();
+      const style = getComputedStyle(button);
+      const after = getComputedStyle(button, '::after');
+      const before = getComputedStyle(button, '::before');
+      const layers = ['.portal-button__glass', '.portal-button__sheen', '.portal-button__rim', '.portal-button__vignette'].map((selector) => {
+        const layer = button.querySelector(selector);
+        if (!layer) return { selector, missing: true };
+        const layerBox = layer.getBoundingClientRect();
+        return {
+          selector,
+          missing: false,
+          left: layerBox.left,
+          right: layerBox.right,
+          width: layerBox.width,
+        };
+      });
+      return {
+        index,
+        overflow: style.overflow,
+        overflowX: style.overflowX,
+        cardLeft: box.left,
+        cardRight: box.right,
+        cardWidth: box.width,
+        afterLeft: insetPx(after.left),
+        afterRight: insetPx(after.right),
+        afterWidth: insetPx(after.width),
+        beforeLeft: insetPx(before.left),
+        beforeRight: insetPx(before.right),
+        beforeWidth: insetPx(before.width),
+        layers,
+      };
+    });
+  });
+
+  assert.ok(cards.length > 0, `${label} rendered no community cards`);
+  for (const card of cards) {
+    assert.ok(
+      card.overflow === 'hidden' || card.overflowX === 'hidden' || card.overflow === 'clip' || card.overflowX === 'clip',
+      `${label} card ${card.index} is not clipped`,
+    );
+    assert.ok(card.afterLeft <= 1, `${label} card ${card.index} highlight left inset ${card.afterLeft}`);
+    assert.ok(card.afterRight <= 1, `${label} card ${card.index} highlight right inset ${card.afterRight}`);
+    assert.ok(
+      Math.abs(card.afterWidth - card.cardWidth) <= 2,
+      `${label} card ${card.index} highlight width ${card.afterWidth} does not cover card width ${card.cardWidth}`,
+    );
+    assert.ok(card.beforeLeft <= 1, `${label} card ${card.index} border left inset ${card.beforeLeft}`);
+    assert.ok(card.beforeRight <= 1, `${label} card ${card.index} border right inset ${card.beforeRight}`);
+    assert.ok(
+      Math.abs(card.beforeWidth - card.cardWidth) <= 2,
+      `${label} card ${card.index} border width ${card.beforeWidth} does not cover card width ${card.cardWidth}`,
+    );
+    for (const layer of card.layers) {
+      assert.equal(layer.missing, false, `${label} card ${card.index} missing ${layer.selector}`);
+      assert.ok(
+        Math.abs(layer.left - card.cardLeft) <= 1.5,
+        `${label} card ${card.index} ${layer.selector} left ${layer.left} != card left ${card.cardLeft}`,
+      );
+      assert.ok(
+        Math.abs(layer.right - card.cardRight) <= 1.5,
+        `${label} card ${card.index} ${layer.selector} right ${layer.right} != card right ${card.cardRight}`,
+      );
+    }
+  }
+};
+
 const assertFits = (report, label) => {
   assert.ok(
     report.scrollWidth <= report.width,
@@ -77,8 +150,10 @@ try {
       await page.goto(`http://127.0.0.1:${port}${pagePath}`, { waitUntil: 'networkidle' });
       const label = `${deviceName} ${pagePath}`;
       assertFits(await measure(page), `${label} after load`);
+      await assertGlassCoversCards(page, label);
       await page.waitForTimeout(3000);
       assertFits(await measure(page), `${label} after 3s`);
+      await assertGlassCoversCards(page, `${label} after 3s`);
 
       await page.addStyleTag({
         content: `
@@ -119,7 +194,8 @@ try {
     }));
     await page.route('**/welcome.png', (route) => route.fulfill({ contentType: 'image/png', body: pixel }));
     await page.goto(`http://127.0.0.1:${port}/expanded.html`, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(2500);
+    await page.waitForSelector('.intro--revealing', { timeout: 8000 });
+    await page.waitForTimeout(600);
     assertFits(await measure(page), `iPhone 14 Pro Max ${effect} mid-transition`);
     await context.close();
   }
