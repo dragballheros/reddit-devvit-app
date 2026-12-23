@@ -707,7 +707,7 @@ button { font: inherit; }
 .intro__effect { z-index: 12; }
 
 .menu-effect {
-  z-index: 1;
+  z-index: 3;
 }
 
 .intro__effect canvas,
