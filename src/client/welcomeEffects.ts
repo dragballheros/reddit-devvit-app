@@ -53,17 +53,60 @@ const drawFlameTongue = (
   sway: number,
   alpha: number,
 ) => {
-  const gradient = ctx.createLinearGradient(x, base, x, base - height);
-  gradient.addColorStop(0, `rgba(255, 78, 12, ${alpha})`);
-  gradient.addColorStop(0.42, `rgba(255, 156, 36, ${alpha * 0.9})`);
-  gradient.addColorStop(1, 'rgba(255, 236, 170, 0)');
+  const gradient = ctx.createLinearGradient(x, base, x + sway * 0.2, base - height);
+  gradient.addColorStop(0, `rgba(255, 72, 8, ${alpha})`);
+  gradient.addColorStop(0.38, `rgba(255, 148, 28, ${alpha * 0.92})`);
+  gradient.addColorStop(0.78, `rgba(255, 214, 96, ${alpha * 0.45})`);
+  gradient.addColorStop(1, 'rgba(255, 244, 196, 0)');
   ctx.fillStyle = gradient;
+  const tipX = x + sway * 0.7;
+  const tipY = base - height;
   ctx.beginPath();
-  ctx.moveTo(x - width * 0.5, base);
-  ctx.bezierCurveTo(x - width * 0.42, base - height * 0.38, x + sway - width * 0.12, base - height * 0.72, x + sway * 0.3, base - height);
-  ctx.bezierCurveTo(x + sway + width * 0.18, base - height * 0.64, x + width * 0.46, base - height * 0.3, x + width * 0.5, base);
+  ctx.moveTo(x, base);
+  ctx.bezierCurveTo(x - width * 0.62, base - height * 0.08, x - width * 0.58, base - height * 0.42, x - width * 0.22, base - height * 0.68);
+  ctx.bezierCurveTo(x - width * 0.08, base - height * 0.82, tipX - width * 0.06, tipY + height * 0.16, tipX, tipY);
+  ctx.bezierCurveTo(tipX + width * 0.1, tipY + height * 0.18, x + width * 0.16, base - height * 0.78, x + width * 0.28, base - height * 0.64);
+  ctx.bezierCurveTo(x + width * 0.6, base - height * 0.4, x + width * 0.64, base - height * 0.08, x, base);
   ctx.closePath();
   ctx.fill();
+};
+
+const drawCrack = (
+  ctx: CanvasRenderingContext2D,
+  originX: number,
+  originY: number,
+  width: number,
+  height: number,
+  progress: number,
+  fade: number,
+) => {
+  const reach = 0.35 + 0.65 * easeOut(Math.min(1, progress * 3.2));
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  const rays = 12;
+  for (let ray = 0; ray < rays; ray += 1) {
+    const angle = (ray / rays) * Math.PI * 2 + 0.18;
+    const length = Math.min(width, height) * (0.55 + (ray % 3) * 0.18) * reach;
+    ctx.beginPath();
+    ctx.moveTo(originX, originY);
+    let x = originX;
+    let y = originY;
+    for (let step = 1; step <= 4; step += 1) {
+      const wobble = Math.sin(ray * 1.7 + step) * 10;
+      x = originX + Math.cos(angle) * length * (step / 4) + Math.cos(angle + 1.2) * wobble;
+      y = originY + Math.sin(angle) * length * (step / 4) + Math.sin(angle + 1.2) * wobble;
+      ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = `rgba(12, 28, 58, ${0.7 * fade})`;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(255, 255, 255, ${0.96 * fade})`;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  }
+  ctx.restore();
 };
 
 const paintEdgeFrame = (
@@ -74,18 +117,18 @@ const paintEdgeFrame = (
   alpha: number,
 ) => {
   const depth = Math.max(28, Math.min(width, height) * 0.16);
-  const edges: Array<[number, number, number, number]> = [
-    [0, 0, 0, depth],
-    [0, height, 0, height - depth],
-    [0, 0, depth, 0],
-    [width, 0, width - depth, 0],
+  const bands: Array<[number, number, number, number, number, number, number, number]> = [
+    [0, 0, 0, depth, 0, 0, width, depth],
+    [0, height, 0, height - depth, 0, height - depth, width, depth],
+    [0, 0, depth, 0, 0, 0, depth, height],
+    [width, 0, width - depth, 0, width - depth, 0, depth, height],
   ];
-  for (const [x0, y0, x1, y1] of edges) {
+  for (const [x0, y0, x1, y1, rx, ry, rw, rh] of bands) {
     const gradient = ctx.createLinearGradient(x0, y0, x1, y1);
     gradient.addColorStop(0, color.replace('ALPHA', String(alpha)));
     gradient.addColorStop(1, color.replace('ALPHA', '0'));
     ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillRect(rx, ry, rw, rh);
   }
 };
 
@@ -128,6 +171,20 @@ export const startWelcomeEffect = (
   };
 
   let size = resize();
+  let lastWidth = size.width;
+  let lastHeight = size.height;
+
+  const syncSize = () => {
+    const parent = canvas.parentElement;
+    const width = Math.max(1, parent?.clientWidth ?? canvas.clientWidth);
+    const height = Math.max(1, parent?.clientHeight ?? canvas.clientHeight);
+    if (width !== lastWidth || height !== lastHeight) {
+      size = resize();
+      lastWidth = size.width;
+      lastHeight = size.height;
+    }
+    return size;
+  };
 
   const spawn = (layer: Layer, spread: boolean): Particle => {
     const { width, height } = size;
@@ -188,13 +245,14 @@ export const startWelcomeEffect = (
       };
     }
     if (effect === 'glass') {
-      const fromLeft = Math.random() < 0.5;
+      const angle = rand(0, Math.PI * 2);
+      const speed = rand(0.7, 2.4) * depth;
       return {
         ...base,
-        x: spread ? rand(0, width) : fromLeft ? rand(-12, width * 0.22) : rand(width * 0.78, width + 12),
-        y: rand(height * 0.06, height * 0.94),
-        vx: (fromLeft ? 1 : -1) * rand(0.55, 1.9) * depth,
-        vy: rand(-0.9, 0.9) * depth,
+        x: spread ? rand(0, width) : width * 0.5 + Math.cos(angle) * rand(0, 18),
+        y: spread ? rand(0, height) : height * 0.48 + Math.sin(angle) * rand(0, 18),
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
         size: rand(12, 26) * depth,
         hue: rand(196, 220),
       };
@@ -218,30 +276,35 @@ export const startWelcomeEffect = (
     context.globalCompositeOperation = 'lighter';
 
     if (effect === 'fire') {
-      paintEdgeFrame(context, width, height, 'rgba(255, 92, 24, ALPHA)', 0.28 * burst * fade);
-      const glow = context.createRadialGradient(width * 0.5, height, 10, width * 0.5, height * 0.55, height * 0.72);
-      glow.addColorStop(0, `rgba(255, 118, 28, ${0.55 * burst * fade})`);
+      paintEdgeFrame(context, width, height, 'rgba(255, 92, 24, ALPHA)', 0.34 * burst * fade);
+      const glow = context.createRadialGradient(width * 0.5, height, 8, width * 0.5, height * 0.82, height * 0.38);
+      glow.addColorStop(0, `rgba(255, 118, 28, ${0.28 * burst * fade})`);
       glow.addColorStop(1, 'rgba(255, 60, 0, 0)');
       context.fillStyle = glow;
       context.fillRect(0, 0, width, height);
-      const tongues = mode === 'ambient' ? 7 : 12;
+      const bed = context.createLinearGradient(0, height, 0, height * (mode === 'burst' ? 0.52 : 0.82));
+      bed.addColorStop(0, `rgba(255, 86, 12, ${0.22 * burst * fade})`);
+      bed.addColorStop(0.55, `rgba(255, 140, 32, ${0.08 * burst * fade})`);
+      bed.addColorStop(1, 'rgba(255, 80, 0, 0)');
+      context.fillStyle = bed;
+      context.fillRect(0, 0, width, height);
+      const tongues = mode === 'ambient' ? 7 : 11;
       for (let index = 0; index < tongues; index += 1) {
-        const x = ((index + 0.5) / tongues) * width;
-        const sway = Math.sin(time / 160 + index) * (mode === 'burst' ? 18 : 8);
-        const flameHeight = (mode === 'burst' ? height * 0.46 : height * 0.18) * (0.72 + (index % 3) * 0.16) * Math.max(burst, 0.4) * fade;
-        drawFlameTongue(context, x, height + 6, flameHeight, (width / tongues) * 1.15, sway, (mode === 'burst' ? 0.82 : 0.34) * fade);
+        const phase = index * 1.37;
+        const x = ((index + 0.5) / tongues) * width + Math.sin(time / 220 + phase) * 10;
+        const sway = Math.sin(time / 150 + phase) * (mode === 'burst' ? 22 : 10);
+        const reach = 0.62 + ((index * 5) % 7) * 0.05;
+        const flameHeight = (mode === 'burst' ? height * 0.42 : height * 0.18) * reach * Math.max(burst, 0.5) * fade;
+        const tongueWidth = (width / tongues) * (1.35 + (index % 2) * 0.12);
+        drawFlameTongue(context, x, height + 12, flameHeight, tongueWidth, sway, (mode === 'burst' ? 0.72 : 0.32) * fade);
+        drawFlameTongue(context, x + sway * 0.08, height + 12, flameHeight * 0.58, tongueWidth * 0.42, sway * 0.3, (mode === 'burst' ? 0.55 : 0.22) * fade);
       }
-      context.globalAlpha = 0.12 * fade;
-      context.strokeStyle = 'rgba(255, 196, 96, 0.9)';
-      for (let band = 0; band < 5; band += 1) {
-        const y = height * (0.42 + band * 0.1);
-        context.beginPath();
-        for (let x = 0; x <= width; x += 8) {
-          const wave = y + Math.sin(x / 14 + time / 130 + band) * 4;
-          if (x === 0) context.moveTo(x, wave);
-          else context.lineTo(x, wave);
-        }
-        context.stroke();
+      const sideCount = mode === 'ambient' ? 3 : 5;
+      for (let index = 0; index < sideCount; index += 1) {
+        const y = height * (0.28 + index * 0.14);
+        const lick = (mode === 'burst' ? 54 : 22) * Math.max(burst, 0.45) * fade;
+        drawFlameTongue(context, 8, y + lick, lick, 28, Math.sin(time / 180 + index) * 10, 0.34 * fade);
+        drawFlameTongue(context, width - 8, y + lick, lick, 28, Math.sin(time / 190 + index) * -10, 0.34 * fade);
       }
     } else if (effect === 'water') {
       paintEdgeFrame(context, width, height, 'rgba(64, 170, 230, ALPHA)', 0.26 * burst * fade);
@@ -259,13 +322,42 @@ export const startWelcomeEffect = (
         context.fillStyle = caustic;
         context.fillRect(cx - 62, cy - 62, 124, 124);
       }
-      if (mode !== 'ambient') {
-        const waveY = height * (1 - easeOut(progress));
-        context.strokeStyle = `rgba(206, 242, 255, ${0.7 * (1 - progress * 0.35) * fade})`;
-        context.lineWidth = 3;
+      for (let ribbon = 0; ribbon < 3; ribbon += 1) {
+        const drift = time / 420 + ribbon * 1.4;
+        context.strokeStyle = `rgba(170, 226, 255, ${(mode === 'burst' ? 0.34 : 0.16) * fade})`;
+        context.lineWidth = 10 - ribbon * 2;
         context.beginPath();
-        for (let x = 0; x <= width; x += 6) {
-          const y = waveY + Math.sin(x / 13 + time / 110) * 14;
+        context.moveTo(-20, height * (0.22 + ribbon * 0.18) + Math.sin(drift) * 18);
+        context.bezierCurveTo(
+          width * 0.28,
+          height * (0.08 + ribbon * 0.2) + Math.cos(drift) * 26,
+          width * 0.62,
+          height * (0.42 + ribbon * 0.16) + Math.sin(drift + 1) * 22,
+          width + 20,
+          height * (0.18 + ribbon * 0.22) + Math.cos(drift + 0.6) * 16,
+        );
+        context.stroke();
+      }
+      if (mode !== 'ambient') {
+        const waveY = height * (1 - easeOut(Math.min(1, progress * 1.15)));
+        context.beginPath();
+        context.moveTo(0, height);
+        for (let x = 0; x <= width; x += 8) {
+          const y = waveY + Math.sin(x / 16 + time / 120) * 16 + Math.sin(x / 7 + time / 90) * 5;
+          context.lineTo(x, y);
+        }
+        context.lineTo(width, height);
+        context.closePath();
+        const body = context.createLinearGradient(0, waveY, 0, height);
+        body.addColorStop(0, `rgba(150, 220, 255, ${0.28 * fade})`);
+        body.addColorStop(1, `rgba(20, 80, 150, ${0.42 * fade})`);
+        context.fillStyle = body;
+        context.fill();
+        context.strokeStyle = `rgba(220, 246, 255, ${0.78 * (1 - progress * 0.3) * fade})`;
+        context.lineWidth = 2.5;
+        context.beginPath();
+        for (let x = 0; x <= width; x += 8) {
+          const y = waveY + Math.sin(x / 16 + time / 120) * 16 + Math.sin(x / 7 + time / 90) * 5;
           if (x === 0) context.moveTo(x, y);
           else context.lineTo(x, y);
         }
@@ -280,12 +372,11 @@ export const startWelcomeEffect = (
       beam.addColorStop(1, 'rgba(255,255,255,0)');
       context.fillStyle = beam;
       context.fillRect(0, 0, width, height);
-      const streak = context.createLinearGradient(x - 140, height * 0.5, x + 140, height * 0.5);
-      streak.addColorStop(0, 'rgba(255,255,255,0)');
-      streak.addColorStop(0.5, `rgba(255, 236, 190, ${(mode === 'burst' ? 0.28 : 0.08) * fade})`);
-      streak.addColorStop(1, 'rgba(255,255,255,0)');
-      context.fillStyle = streak;
-      context.fillRect(0, height * 0.42, width, height * 0.16);
+      const core = context.createRadialGradient(x, height * 0.48, 4, x, height * 0.48, 120);
+      core.addColorStop(0, `rgba(255, 250, 230, ${(mode === 'burst' ? 0.46 : 0.16) * fade})`);
+      core.addColorStop(1, 'rgba(255, 220, 140, 0)');
+      context.fillStyle = core;
+      context.fillRect(x - 130, height * 0.28, 260, height * 0.4);
       for (let flare = 0; flare < 6; flare += 1) {
         const fx = x + (flare - 2.5) * 26;
         const fy = height * (0.22 + (flare % 4) * 0.16);
@@ -305,8 +396,14 @@ export const startWelcomeEffect = (
       context.fillStyle = shine;
       context.fillRect(0, 0, width, height);
       if (mode === 'burst' && progress < 0.28) {
-        context.fillStyle = `rgba(220, 240, 255, ${0.2 * (1 - progress / 0.28)})`;
+        context.fillStyle = `rgba(220, 240, 255, ${0.12 * (1 - progress / 0.28)})`;
         context.fillRect(0, 0, width, height);
+      }
+      if (mode !== 'ambient') {
+        context.save();
+        context.globalCompositeOperation = 'source-over';
+        drawCrack(context, width * 0.5, height * 0.48, width, height, progress, fade);
+        context.restore();
       }
     } else if (effect === 'petals') {
       paintEdgeFrame(context, width, height, 'rgba(255, 170, 200, ALPHA)', 0.2 * burst * fade);
@@ -329,20 +426,21 @@ export const startWelcomeEffect = (
     context.globalAlpha = fade * depthAlpha * (mode === 'ambient' ? 0.78 : 1);
     context.globalCompositeOperation = particle.layer === 'front' || effect === 'light' || effect === 'fire' ? 'lighter' : 'source-over';
 
-    if (particle.layer === 'front') {
-      const glow = context.createRadialGradient(0, 0, 0, 0, 0, particle.size * 1.8);
-      glow.addColorStop(0, 'rgba(255,255,255,0.28)');
-      glow.addColorStop(1, 'rgba(255,255,255,0)');
-      context.fillStyle = glow;
+    if (particle.layer === 'front' && effect !== 'petals' && effect !== 'glass') {
+      context.fillStyle = 'rgba(255,255,255,0.1)';
       context.beginPath();
-      context.arc(0, 0, particle.size * 1.8, 0, Math.PI * 2);
+      context.arc(0, 0, particle.size * 0.7, 0, Math.PI * 2);
       context.fill();
     }
 
     if (effect === 'fire') {
-      context.fillStyle = `hsla(${particle.hue}, 100%, ${64 + fade * 18}%, 0.95)`;
+      const ember = context.createRadialGradient(0, 0, 0, 0, 0, particle.size);
+      ember.addColorStop(0, `hsla(${particle.hue + 8}, 100%, 86%, 0.95)`);
+      ember.addColorStop(0.45, `hsla(${particle.hue}, 100%, 58%, 0.7)`);
+      ember.addColorStop(1, 'rgba(255, 80, 0, 0)');
+      context.fillStyle = ember;
       context.beginPath();
-      context.ellipse(0, 0, particle.size * 0.38, particle.size, 0, 0, Math.PI * 2);
+      context.arc(0, 0, particle.size, 0, Math.PI * 2);
       context.fill();
     } else if (effect === 'water') {
       context.strokeStyle = `hsla(${particle.hue}, 92%, 84%, 0.95)`;
@@ -404,7 +502,7 @@ export const startWelcomeEffect = (
       frame = requestAnimationFrame(tick);
       return;
     }
-    size = resize();
+    size = syncSize();
     const { width, height } = size;
     const elapsed = now - started;
     const progress = mode === 'burst' ? Math.min(1, elapsed / WELCOME_BURST_MS) : (elapsed % 3200) / 3200;
@@ -459,6 +557,8 @@ export const startWelcomeEffect = (
   frame = requestAnimationFrame(tick);
   const onResize = () => {
     size = resize();
+    lastWidth = size.width;
+    lastHeight = size.height;
   };
   window.addEventListener('resize', onResize);
   document.addEventListener('visibilitychange', onVisibility);
