@@ -1,19 +1,28 @@
 import './index.css';
 
-import { context, navigateTo } from '@devvit/web/client';
-import { Component, type ErrorInfo, type ReactNode, useEffect, useMemo, useState } from 'react';
+import { navigateTo, requestExpandedMode } from '@devvit/web/client';
+import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   APP_CONFIG,
   getSubredditAboutLink,
-  getSubredditLabel,
   getSubredditLink,
   getSubredditNameFromUrl,
+  getDemoAdminConfig,
+  getMonogram,
   getSubredditTitle,
   normalizeSubredditName,
+  resolveWelcomeEffect,
+  sanitizeWelcomeTransition,
+  type WelcomeEffectName,
 } from '../shared/subreddit';
+import { AdminApp } from './admin';
+import { readClientContext } from './safeContext';
+import { publishActivity, useLivePresence } from './useLivePresence';
+import { WelcomeEffectLayer } from './WelcomeEffectLayer';
+import { prefersReducedMotion, WELCOME_BURST_MS } from './welcomeEffects';
 
 const INTRO_DURATION_MS = 1900;
-const MOBILE_INTRO_DURATION_MS = 1900;
+const INLINE_PAGE_SIZE = 3;
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
@@ -29,11 +38,10 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error
   render() {
     if (this.state.error) {
       return (
-        <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24, background: 'linear-gradient(135deg, #070014, #101447 45%, #071d32)', color: 'white', fontFamily: 'system-ui, sans-serif' }}>
-          <div style={{ maxWidth: 620, width: '100%', padding: 24, borderRadius: 24, border: '1px solid rgba(255,255,255,.16)', background: 'rgba(0,0,0,.55)', boxShadow: '0 20px 60px rgba(0,0,0,.45)' }}>
-            <h1 style={{ margin: 0, fontSize: 24 }}>Community Navigation</h1>
-            <p style={{ margin: '12px 0 0', color: 'rgba(255,255,255,.75)', lineHeight: 1.5 }}>The navigation interface encountered a rendering error.</p>
-            <p style={{ margin: '12px 0 0', color: 'rgba(255,255,255,.5)', fontSize: 12, wordBreak: 'break-word' }}>{this.state.error.message}</p>
+        <div className="boot-error">
+          <div>
+            <h1>Community Navigation</h1>
+            <p>The navigation interface encountered a rendering error.</p>
           </div>
         </div>
       );
@@ -45,7 +53,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error
 
 type PortalButtonProps = {
   label: string;
-  onClick: () => void;
+  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
   background?: string;
   backgroundGradient?: string;
   icon?: string;
@@ -64,58 +72,6 @@ type PortalButtonProps = {
 const pickRandomItem = (items: string[], fallback: string) => {
   if (items.length === 0) return fallback;
   return items[Math.floor(Math.random() * items.length)] ?? fallback;
-};
-
-const getMobileSnapshot = () => {
-  if (typeof window === 'undefined') {
-    return context.client?.name === 'ANDROID' || context.client?.name === 'IOS';
-  }
-
-  const ua = window.navigator?.userAgent ?? '';
-  const uaMobile = (window.navigator as Navigator & { userAgentData?: { mobile?: boolean } })
-    ?.userAgentData?.mobile;
-
-  const coarsePointer = typeof window.matchMedia === 'function'
-    ? window.matchMedia('(pointer: coarse)').matches
-    : false;
-
-  return (
-    /Android|iPhone|iPad|iPod|IEMobile|Windows Phone|webOS|BlackBerry/i.test(ua) ||
-    /Reddit|RedditAndroid|RedditiOS/i.test(ua) ||
-    Boolean(uaMobile) ||
-    window.innerWidth <= 600 ||
-    coarsePointer ||
-    context.client?.name === 'ANDROID' ||
-    context.client?.name === 'IOS'
-  );
-};
-
-const useIsMobile = () => {
-  const [isMobile, setIsMobile] = useState(getMobileSnapshot);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    const media = typeof window.matchMedia === 'function'
-      ? window.matchMedia('(max-width: 600px)')
-      : null;
-    const coarse = typeof window.matchMedia === 'function'
-      ? window.matchMedia('(pointer: coarse)')
-      : null;
-
-    const update = () => setIsMobile(getMobileSnapshot());
-
-    update();
-    media?.addEventListener('change', update);
-    coarse?.addEventListener('change', update);
-
-    return () => {
-      media?.removeEventListener('change', update);
-      coarse?.removeEventListener('change', update);
-    };
-  }, []);
-
-  return isMobile;
 };
 
 const PortalButton = ({
@@ -159,47 +115,98 @@ const PortalButton = ({
         style={{ backgroundImage: background ? `url("${background}")` : backgroundGradient, backgroundPosition: `${backgroundPositionX}% ${backgroundPositionY}%`, backgroundSize: background ? `${backgroundScale * 100}% auto` : undefined }}
         aria-hidden="true"
       />
+      <span className="portal-button__glass" aria-hidden="true" />
+      <span className="portal-button__sheen" aria-hidden="true" />
+      <span className="portal-button__rim" aria-hidden="true" />
       <span className="portal-button__vignette" aria-hidden="true" />
-      <span className="portal-button__icon-shell" aria-hidden="true">
-        {icon ? (
-          <img className="portal-button__icon" src={icon} alt="" loading="lazy" decoding="async" />
-        ) : (
-          <span className="portal-button__icon-placeholder" />
-        )}
+      <span className="portal-button__foreground">
+        <span className="portal-button__icon-shell" aria-hidden="true">
+          {icon ? (
+            <img
+              className="portal-button__icon"
+              src={icon}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              onError={(event) => {
+                event.currentTarget.style.display = 'none';
+                const fallback = event.currentTarget.nextElementSibling;
+                if (fallback instanceof HTMLElement) fallback.hidden = false;
+              }}
+            />
+          ) : null}
+          <span className="portal-button__icon-monogram" hidden={Boolean(icon)}>{label === 'Subreddit Menu' ? '☰' : getMonogram(label)}</span>
+        </span>
+        <span className="portal-button__content">
+          <span className="portal-button__label">{label}</span>
+        </span>
       </span>
-      <span className="portal-button__content">
-        <span className="portal-button__label">{label}</span>
-      </span>
-      <span className="portal-button__energy portal-button__energy--one" aria-hidden="true" />
-      <span className="portal-button__energy portal-button__energy--two" aria-hidden="true" />
     </button>
   );
 };
 
-export const MenuApp = () => {
-  const [isIntroHidden, setIsIntroHidden] = useState(false);
-  const [config, setConfig] = useState(APP_CONFIG);
-  const [configLoaded, setConfigLoaded] = useState(false);
-  const isMobile = useIsMobile();
-  const isAndroid = context.client?.name === 'ANDROID';
+type MenuAppProps = {
+  mode: 'inline' | 'expanded';
+};
 
-  useEffect(() => {
-    let active = true;
+export const MenuApp = ({ mode }: MenuAppProps) => {
+  const client = readClientContext();
+  const [introStage, setIntroStage] = useState<'hold' | 'burst' | 'done'>('hold');
+  const [playedEffect, setPlayedEffect] = useState<WelcomeEffectName | 'default'>('default');
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [config, setConfig] = useState(APP_CONFIG);
+  const [viewerUsername, setViewerUsername] = useState<string | null>(null);
+  const [runtimeSubredditName, setRuntimeSubredditName] = useState<string | null>(null);
+  const [configLoaded, setConfigLoaded] = useState(false);
+  const [isModerator, setIsModerator] = useState(false);
+  const [channel, setChannel] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const isAndroid = client.clientName === 'ANDROID';
+  const isInline = mode === 'inline';
+
+  const loadConfig = useCallback(() => {
     fetch('/api/runtime-config')
       .then((response) => response.json())
-      .then((payload: { config?: typeof APP_CONFIG }) => {
-        if (!active) return;
+      .then((payload: { config?: typeof APP_CONFIG; isModerator?: boolean; channel?: string | null; username?: string | null; subredditName?: string | null }) => {
         if (payload.config) setConfig(payload.config);
+        setIsModerator(Boolean(payload.isModerator));
+        setChannel(payload.channel ?? null);
+        setViewerUsername(payload.username?.trim() || null);
+        setRuntimeSubredditName(payload.subredditName?.trim() || null);
         setConfigLoaded(true);
       })
       .catch((error) => {
-        if (!active) return;
         console.warn('Using bundled community navigation configuration:', error);
-        setConfig(APP_CONFIG);
+        setConfig({ ...APP_CONFIG, buttons: getDemoAdminConfig().buttons });
         setConfigLoaded(true);
       });
-    return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    loadConfig();
+  }, [loadConfig]);
+
+  useEffect(() => {
+    const lockHorizontalScroll = () => {
+      if (window.scrollX !== 0 || document.documentElement.scrollLeft !== 0 || document.body.scrollLeft !== 0) {
+        window.scrollTo(0, window.scrollY);
+        document.documentElement.scrollLeft = 0;
+        document.body.scrollLeft = 0;
+      }
+    };
+    lockHorizontalScroll();
+    window.addEventListener('scroll', lockHorizontalScroll, { passive: true });
+    window.addEventListener('focusin', lockHorizontalScroll);
+    window.addEventListener('resize', lockHorizontalScroll);
+    return () => {
+      window.removeEventListener('scroll', lockHorizontalScroll);
+      window.removeEventListener('focusin', lockHorizontalScroll);
+      window.removeEventListener('resize', lockHorizontalScroll);
+    };
+  }, []);
+
+  const presence = useLivePresence(channel, loadConfig);
 
   const configuredWelcomeGifs = useMemo(
     () =>
@@ -214,21 +221,40 @@ export const MenuApp = () => {
   );
   const sessionGifFit = config.welcomeGifFitByUrl?.[sessionGifSrc] ?? 'natural';
 
-  const subredditTitle = getSubredditTitle(context.subredditName);
-  const subredditLabel = getSubredditLabel(context.subredditName);
-  const currentSubredditName = normalizeSubredditName(context.subredditName);
+  const activeSubredditName = runtimeSubredditName || client.subredditName;
+  const subredditTitle = getSubredditTitle(activeSubredditName);
+  const subredditLabel = activeSubredditName ? getSubredditTitle(activeSubredditName) : 'Community';
+  const currentSubredditName = normalizeSubredditName(activeSubredditName);
+  const greeting = viewerUsername ? `Welcome, u/${viewerUsername}` : 'Welcome traveler';
 
   useEffect(() => {
+    setReducedMotion(prefersReducedMotion());
+  }, []);
+
+  useEffect(() => {
+    if (!configLoaded) return;
     if (!hasWelcomeGif) {
-      setIsIntroHidden(true);
+      setIntroStage('done');
       return;
     }
 
-    setIsIntroHidden(false);
-    const duration = isMobile ? MOBILE_INTRO_DURATION_MS : INTRO_DURATION_MS;
-    const timer = setTimeout(() => setIsIntroHidden(true), duration);
-    return () => clearTimeout(timer);
-  }, [hasWelcomeGif, isMobile]);
+    const effect = reducedMotion ? 'default' : resolveWelcomeEffect(sanitizeWelcomeTransition(config.welcomeTransition));
+    setPlayedEffect(effect);
+    setIntroStage('hold');
+    const timer = window.setTimeout(() => {
+      setIntroStage(effect === 'default' ? 'done' : 'burst');
+    }, INTRO_DURATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [configLoaded, hasWelcomeGif, config.welcomeTransition, reducedMotion]);
+
+  useEffect(() => {
+    if (introStage !== 'burst') return;
+    const timer = window.setTimeout(() => setIntroStage('done'), WELCOME_BURST_MS + 80);
+    return () => window.clearTimeout(timer);
+  }, [introStage]);
+
+  const isIntroHidden = introStage === 'done';
+  const showAmbient = introStage === 'done' && playedEffect !== 'default' && config.welcomeTransitionLoop === true && !reducedMotion;
 
   const portals = useMemo(() => {
     if (!configLoaded) return [];
@@ -238,7 +264,8 @@ export const MenuApp = () => {
       accent: '#6ecbff',
       backgroundGradient: 'linear-gradient(120deg, #10243a, #164b63, #07121f)',
       onClick: () => {
-        const destination = getSubredditAboutLink(context.subredditName);
+        const destination = getSubredditAboutLink(client.subredditName);
+        publishActivity('Subreddit Menu');
         if (destination) navigateTo(destination);
       },
     };
@@ -265,36 +292,65 @@ export const MenuApp = () => {
         onClick: () => {
           const subredditName = getSubredditNameFromUrl(button.url);
           const destination = getSubredditLink(subredditName);
+          publishActivity(button.label);
           if (destination) navigateTo(destination);
         },
       }));
 
     if (configuredButtons.length > 0) return [subredditMenuButton, ...configuredButtons];
+    return [subredditMenuButton];
+  }, [client.subredditName, config.buttons, configLoaded]);
 
-    const placeholders = [
-      { label: 'Subreddit 1', accent: '#b18cff', backgroundGradient: 'linear-gradient(120deg, #1b1b2f, #3d2c63, #090a12)' },
-      { label: 'Subreddit 2', accent: '#6ecbff', backgroundGradient: 'linear-gradient(120deg, #10243a, #164b63, #07121f)' },
-      { label: 'Subreddit 3', accent: '#ff8fcf', backgroundGradient: 'linear-gradient(120deg, #35162f, #6b315b, #120914)' },
-      { label: 'Subreddit 4', accent: '#8ff0c8', backgroundGradient: 'linear-gradient(120deg, #102f2b, #1d5c50, #071513)' },
-    ].map((button) => ({
-      ...button,
-      onClick: () => {},
-      disabled: true,
-    }));
+  const pageCount = Math.max(1, Math.ceil(portals.length / INLINE_PAGE_SIZE));
+  const visiblePortals = isInline
+    ? portals.slice(page * INLINE_PAGE_SIZE, page * INLINE_PAGE_SIZE + INLINE_PAGE_SIZE)
+    : portals;
 
-    return [subredditMenuButton, ...placeholders];
-  }, [config.buttons, configLoaded]);
+  useEffect(() => {
+    if (page > pageCount - 1) setPage(0);
+  }, [page, pageCount]);
+
+  const openExpanded = (event: React.MouseEvent<HTMLButtonElement>, screen: 'menu' | 'settings') => {
+    try {
+      requestExpandedMode(event.nativeEvent, 'expanded');
+      if (screen === 'settings') sessionStorage.setItem('communitypro-open-settings', '1');
+    } catch {
+      window.location.href = screen === 'settings' ? './expanded.html?settings=1' : './expanded.html';
+    }
+  };
+
+  useEffect(() => {
+    if (!isInline && (sessionStorage.getItem('communitypro-open-settings') === '1' || new URLSearchParams(window.location.search).get('settings') === '1')) {
+      sessionStorage.removeItem('communitypro-open-settings');
+      setSettingsOpen(true);
+    }
+  }, [isInline]);
+
+  if (settingsOpen && !isInline) {
+    if (!isModerator) {
+      return (
+        <div className="boot-error">
+          <div>
+            <h1>Settings unavailable</h1>
+            <p>Only moderators of {currentSubredditName ? `r/${currentSubredditName}` : 'this community'} can open settings.</p>
+            <button className="ghost-button" onClick={() => setSettingsOpen(false)}>Back to menu</button>
+          </div>
+        </div>
+      );
+    }
+    return <AdminApp onClose={() => { setSettingsOpen(false); loadConfig(); }} />;
+  }
 
   return (
     <AppErrorBoundary>
-      <div className={`app ${isIntroHidden ? 'app--ready' : 'app--intro'} ${configLoaded ? '' : 'app--config-loading'} ${isAndroid ? 'app--android' : ''}`}>
+      <div className={`app ${isInline ? 'app--inline' : 'app--expanded'} ${introStage === 'done' ? 'app--ready' : introStage === 'burst' ? 'app--revealing' : 'app--intro'} ${configLoaded ? '' : 'app--config-loading'} ${isAndroid ? 'app--android' : ''}`}>
       <section className={`menu menu--${config.backgroundStyle ?? 'petals'}`}>
         <div className="menu__overlay" />
         <div className="menu__content">
           <div className={`menu__background-layer menu__background-layer--${config.backgroundStyle ?? 'petals'}`} aria-hidden="true">
             {(config.backgroundStyle ?? 'petals') === 'petals' ? (
               <div className="menu__petals">
-                {Array.from({ length: 16 }, (_, index) => (
+                {Array.from({ length: isInline ? 8 : 16 }, (_, index) => (
                   <span key={index} className={`menu__petal menu__petal--${index + 1}`} />
                 ))}
               </div>
@@ -302,27 +358,72 @@ export const MenuApp = () => {
               <img className="menu__custom-background" src={config.customBackground} alt="" aria-hidden="true" />
             ) : (
               <div className="menu__petals">
-                {Array.from({ length: 16 }, (_, index) => (
+                {Array.from({ length: isInline ? 8 : 16 }, (_, index) => (
                   <span key={index} className={`menu__petal menu__petal--${index + 1}`} />
                 ))}
               </div>
             )}
           </div>
+          {showAmbient && (
+            <WelcomeEffectLayer effect={playedEffect} mode="ambient" className="menu-effect" />
+          )}
           <header className="menu__header">
-            <p className="menu__eyebrow">{subredditLabel}</p>
-            <h1 className="menu__title">Welcome {context.username ?? 'traveler'}</h1>
+            <div className="menu__header-copy">
+              <p className="menu__eyebrow">{subredditLabel}</p>
+              <h1 className="menu__title" title={greeting}>{greeting}</h1>
+              <p className="menu__presence" aria-live="polite">
+                <span className={`menu__live-dot${presence.live ? ' menu__live-dot--on' : ''}`} />
+                {presence.count > 0 ? `${presence.count} here now` : 'Tap a community to visit it'}
+                {presence.activity ? ` · ${presence.activity}` : ''}
+              </p>
+            </div>
+            {isModerator && (
+              <button
+                className="mod-button"
+                type="button"
+                aria-label="Open moderator settings"
+                onClick={(event) => {
+                  if (isInline) openExpanded(event, 'settings');
+                  else setSettingsOpen(true);
+                }}
+              >
+                Settings
+              </button>
+            )}
           </header>
 
           <div className="portal-grid" aria-label="Community navigation">
-            {portals.map((portal, index) => (
-              <PortalButton key={portal.label} {...portal} index={index} />
+            {visiblePortals.map((portal, index) => (
+              <PortalButton key={`${portal.label}-${index}`} {...portal} index={index} />
             ))}
+            {configLoaded && (config.buttons ?? []).filter((button) => button.enabled !== false).length === 0 && (
+              <p className="menu__empty">
+                {isModerator
+                  ? 'No destinations yet. Open Settings to add Safe for Work subreddit buttons.'
+                  : 'More communities will appear here once moderators add them.'}
+              </p>
+            )}
+          </div>
+
+          <div className="menu__controls">
+            {isInline && pageCount > 1 && (
+              <>
+                <button className="ghost-button" type="button" disabled={page === 0} onClick={() => setPage((current) => Math.max(0, current - 1))}>Previous</button>
+                <span className="menu__page">{page + 1} / {pageCount}</span>
+                <button className="ghost-button" type="button" disabled={page >= pageCount - 1} onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))}>Next</button>
+              </>
+            )}
+            {isInline && (
+              <button className="expand-button" type="button" onClick={(event) => openExpanded(event, 'menu')}>
+                Open full menu
+              </button>
+            )}
           </div>
         </div>
       </section>
 
       {hasWelcomeGif && (
-        <section className={`intro ${isIntroHidden ? 'intro--hidden' : ''}`}>
+        <section className={`intro ${introStage === 'burst' ? 'intro--revealing' : ''} ${isIntroHidden ? 'intro--hidden' : ''}`}>
           <img
             className="intro__media intro__media--wide"
             src={sessionGifSrc}
@@ -330,7 +431,7 @@ export const MenuApp = () => {
             loading="eager"
             decoding="sync"
             fetchPriority="high"
-            onError={() => setIsIntroHidden(true)}
+            onError={() => setIntroStage('done')}
             style={{
               objectFit: config.introGifFit,
               ...(sessionGifFit === 'canvas'
@@ -354,6 +455,9 @@ export const MenuApp = () => {
               </span>
             ))}
           </div>
+          {introStage === 'burst' && playedEffect !== 'default' && (
+            <WelcomeEffectLayer effect={playedEffect} mode="burst" className="intro__effect" onDone={() => setIntroStage('done')} />
+          )}
         </section>
       )}
       </div>

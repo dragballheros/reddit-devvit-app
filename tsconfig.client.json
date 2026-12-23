@@ -3,5 +3,5 @@
   "compilerOptions": {
     "customConditions": ["browser"]
   },
-  "include": ["src/client", "src/vite-env.d.ts"]
+  "include": ["src/client", "src/shared", "src/vite-env.d.ts"]
 }
