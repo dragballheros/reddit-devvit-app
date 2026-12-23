@@ -408,7 +408,21 @@ button { font: inherit; }
   border-radius: 24px;
 }
 
+.app--expanded .menu {
+  position: relative;
+  min-height: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.app--expanded .menu__content {
+  height: auto;
+  min-height: 100%;
+  overflow: visible;
+}
+
 .app--expanded .portal-grid {
+  flex: 1 0 auto;
   overflow: visible;
 }
 
@@ -693,6 +707,11 @@ button { font: inherit; }
   animation: intro-reveal 2.8s ease forwards;
 }
 
+.intro--refract .intro__media,
+.intro--refract .intro__identity {
+  opacity: 0;
+}
+
 .intro__effect,
 .menu-effect,
 .effect-tile__canvas,
@@ -718,11 +737,11 @@ button { font: inherit; }
   width: 100%;
   height: 100%;
   max-width: 100%;
+  image-rendering: auto;
 }
 
 @keyframes intro-reveal {
-  0% { opacity: 1; }
-  62% { opacity: 0.78; }
+  0%, 86% { opacity: 1; }
   100% { opacity: 0; }
 }
 
@@ -737,16 +756,85 @@ button { font: inherit; }
 
 .intro__media--wide { width: 100%; max-width: 100%; }
 
-.intro__title {
+.intro__identity {
   position: absolute;
   inset: 0;
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(14px, 3.4vh, 28px);
+  max-width: 100%;
+  padding: 24px 16px;
+  pointer-events: none;
+}
+
+.intro__icon-shell {
+  position: relative;
+  flex: 0 0 auto;
+  width: clamp(148px, 42vw, 236px);
+  height: clamp(148px, 42vw, 236px);
+  max-width: min(236px, calc(100vw - 48px));
+  max-height: min(236px, calc(100vw - 48px));
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.34), transparent 38%),
+    linear-gradient(145deg, #7ec8ff, #6b5cff 52%, #1a1438);
+  border: 2px solid rgba(255, 255, 255, 0.46);
+  box-shadow:
+    0 0 0 7px rgba(255, 255, 255, 0.08),
+    0 0 26px rgba(126, 196, 255, 0.42),
+    0 0 58px rgba(120, 140, 255, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    inset 0 0 18px rgba(255, 255, 255, 0.12);
+}
+
+.intro__icon-shell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.28), transparent 34%),
+    linear-gradient(120deg, transparent 42%, rgba(255, 255, 255, 0.16) 50%, transparent 58%);
+}
+
+.intro__icon {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.intro__icon-monogram {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: white;
+  font-size: clamp(2.4rem, 12vw, 4.4rem);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-shadow: 0 2px 16px rgba(8, 10, 24, 0.45);
+  background:
+    radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.32), transparent 36%),
+    linear-gradient(145deg, #8fd4ff, #6d63ff 54%, #1b1640);
+}
+
+.intro__title {
+  position: relative;
   display: flex;
   justify-content: center;
   align-items: center;
   flex-wrap: wrap;
   max-width: 100%;
-  margin: auto;
-  padding: 24px;
+  margin: 0;
+  padding: 0 8px;
   color: rgba(255,255,255,0.94);
   font-size: clamp(1.8rem, 6vmin, 5.5rem);
   font-weight: 500;

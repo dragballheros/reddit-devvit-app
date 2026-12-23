@@ -9,11 +9,10 @@ import { prefersReducedMotion, WELCOME_BURST_MS } from './welcomeEffects';
 
 const OPTIONS: Array<{ id: WelcomeTransition; label: string; detail: string }> = [
   { id: 'default', label: 'Default', detail: 'Current fade' },
-  { id: 'fire', label: 'Fire', detail: 'Embers and glow' },
-  { id: 'water', label: 'Water', detail: 'Ripples and bubbles' },
-  { id: 'petals', label: 'Petals', detail: 'Petals across the card' },
-  { id: 'glass', label: 'Glass', detail: 'Soft shatter' },
-  { id: 'light', label: 'Light', detail: 'Sweep and sparkles' },
+  { id: 'fire', label: 'Fire', detail: 'Flames, embers, and heat' },
+  { id: 'water', label: 'Water', detail: 'Refraction, caustics, and ripples' },
+  { id: 'petals', label: 'Petals', detail: 'Tumbling petals with depth' },
+  { id: 'light', label: 'Light', detail: 'God rays, bloom, and dust' },
   { id: 'random', label: 'Random', detail: 'A new effect each time' },
 ];
 

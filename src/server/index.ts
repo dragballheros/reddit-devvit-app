@@ -13,6 +13,7 @@ import {
   normalizeSubredditName,
   sanitizeAdminConfigMedia,
   sanitizeMediaUrl,
+  sanitizeWelcomeTransition,
   type AdminConfig,
   type AppConfig,
   type RealtimeNavMessage,
@@ -133,7 +134,14 @@ const getCommunityIconUrl = async (subredditName: string): Promise<string | unde
   try {
     const subreddit = await reddit.getSubredditByName(subredditName);
     if (subreddit.nsfw) return undefined;
-    const icon = normalizeCommunityIconUrl(subreddit.settings.communityIcon);
+    const iconSource = subreddit as typeof subreddit & {
+      communityIcon?: string;
+      iconImg?: string;
+      icon_img?: string;
+    };
+    const icon = normalizeCommunityIconUrl(
+      subreddit.settings.communityIcon || iconSource.communityIcon || iconSource.iconImg || iconSource.icon_img,
+    );
     if (!icon) return undefined;
     try {
       const uploaded = await media.upload({ url: icon, type: 'image' });
@@ -220,7 +228,7 @@ const effectiveConfig = (admin?: AdminConfig): AppConfig =>
             ? [admin.welcomeGif]
             : undefined,
         welcomeGifFitByUrl: admin.welcomeGifFitByUrl,
-        welcomeTransition: admin.welcomeTransition ?? 'default',
+        welcomeTransition: sanitizeWelcomeTransition(admin.welcomeTransition),
         welcomeTransitionLoop: admin.welcomeTransitionLoop === true,
         backgroundStyle: admin.backgroundStyle ?? 'petals',
         customBackground: admin.customBackground,
@@ -440,6 +448,7 @@ app.get('/api/runtime-config', async (c) => {
     const subredditName = context.subredditName?.trim() || null;
     const isModerator = subredditName ? await isCurrentUserModerator(subredditName) : false;
     const presence = context.postId ? await readPresence(context.postId) : { count: 0, names: [] };
+    const communityIcon = subredditName ? await getCommunityIconUrl(subredditName) ?? null : null;
     return c.json({
       config: effectiveConfig(adminConfig),
       adminPostId: context.postId ?? null,
@@ -448,10 +457,11 @@ app.get('/api/runtime-config', async (c) => {
       channel: realtimeChannel(context.postId) ?? null,
       username: await resolveViewerUsername(),
       subredditName,
+      communityIcon,
     });
   } catch (error) {
     console.error('Failed to load runtime community navigation config', error);
-    return c.json({ config: APP_CONFIG, adminPostId: null, isModerator: false, presence: { count: 0, names: [] }, channel: null, username: null, subredditName: context.subredditName?.trim() || null });
+    return c.json({ config: APP_CONFIG, adminPostId: null, isModerator: false, presence: { count: 0, names: [] }, channel: null, username: null, subredditName: context.subredditName?.trim() || null, communityIcon: null });
   }
 });
 
