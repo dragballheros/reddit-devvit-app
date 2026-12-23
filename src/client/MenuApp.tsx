@@ -177,6 +177,25 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
     loadConfig();
   }, [loadConfig]);
 
+  useEffect(() => {
+    const lockHorizontalScroll = () => {
+      if (window.scrollX !== 0 || document.documentElement.scrollLeft !== 0 || document.body.scrollLeft !== 0) {
+        window.scrollTo(0, window.scrollY);
+        document.documentElement.scrollLeft = 0;
+        document.body.scrollLeft = 0;
+      }
+    };
+    lockHorizontalScroll();
+    window.addEventListener('scroll', lockHorizontalScroll, { passive: true });
+    window.addEventListener('focusin', lockHorizontalScroll);
+    window.addEventListener('resize', lockHorizontalScroll);
+    return () => {
+      window.removeEventListener('scroll', lockHorizontalScroll);
+      window.removeEventListener('focusin', lockHorizontalScroll);
+      window.removeEventListener('resize', lockHorizontalScroll);
+    };
+  }, []);
+
   const presence = useLivePresence(channel, loadConfig);
 
   const configuredWelcomeGifs = useMemo(

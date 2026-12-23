@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { webkit } from 'playwright';
+import { devices, webkit } from 'playwright';
 
 const root = new URL('../dist/client', import.meta.url).pathname;
 const mime = {
@@ -29,53 +29,74 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const { port } = server.address();
 const browser = await webkit.launch();
 
-const inspect = async (pagePath, viewport) => {
-  const page = await browser.newPage({ viewport, isMobile: true, hasTouch: true });
-  await page.goto(`http://127.0.0.1:${port}${pagePath}`, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(700);
-  const report = await page.evaluate(() => {
-    const width = window.innerWidth;
-    const cards = [...document.querySelectorAll('.portal-button')].map((card) => {
-      const box = card.getBoundingClientRect();
-      const label = card.querySelector('.portal-button__label')?.getBoundingClientRect();
-      const icon = card.querySelector('.portal-button__icon-shell')?.getBoundingClientRect();
-      const labelText = card.querySelector('.portal-button__label')?.textContent ?? '';
-      return {
-        labelText,
-        cardLeft: box.left,
-        cardRight: box.right,
-        labelLeft: label?.left ?? -1,
-        labelRight: label?.right ?? -1,
-        iconLeft: icon?.left ?? -1,
-        iconRight: icon?.right ?? -1,
-      };
+const measure = (page) => page.evaluate(() => {
+  const width = window.innerWidth;
+  const visible = [];
+  for (const el of document.querySelectorAll('body *')) {
+    const style = getComputedStyle(el);
+    const box = el.getBoundingClientRect();
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) continue;
+    if (box.width === 0 && box.height === 0) continue;
+    visible.push({
+      name: `${el.tagName.toLowerCase()}${el.className ? `.${String(el.className).trim().replace(/\s+/g, '.')}` : ''}`,
+      left: box.left,
+      right: box.right,
     });
-    return {
-      width,
-      scrollWidth: document.documentElement.scrollWidth,
-      cards,
-    };
-  });
-  await page.close();
-  return report;
+  }
+  return {
+    width,
+    scrollWidth: document.documentElement.scrollWidth,
+    scrollX: window.scrollX,
+    visible,
+  };
+});
+
+const assertFits = (report, label) => {
+  assert.ok(
+    report.scrollWidth <= report.width,
+    `${label} document scrollWidth ${report.scrollWidth} exceeds innerWidth ${report.width}`,
+  );
+  assert.equal(report.scrollX, 0, `${label} window.scrollX is ${report.scrollX}`);
+  assert.ok(report.visible.length > 0, `${label} rendered no visible elements`);
+  for (const el of report.visible) {
+    assert.ok(el.left >= 0, `${label} ${el.name} left edge ${el.left} is offscreen`);
+    assert.ok(el.right <= report.width, `${label} ${el.name} right edge ${el.right} exceeds ${report.width}`);
+  }
 };
 
 try {
-  for (const viewport of [
-    { width: 390, height: 844 },
-    { width: 430, height: 932 },
-  ]) {
+  for (const deviceName of ['iPhone 14 Pro Max', 'iPhone 13']) {
+    const device = devices[deviceName];
+    assert.equal(device.isMobile, true, `${deviceName} must be mobile`);
+    assert.equal(device.hasTouch, true, `${deviceName} must have touch`);
+    assert.equal(device.deviceScaleFactor, 3, `${deviceName} must use deviceScaleFactor 3`);
+
     for (const pagePath of ['/splash.html', '/expanded.html']) {
-      const report = await inspect(pagePath, viewport);
-      assert.ok(report.scrollWidth <= report.width + 1, `${pagePath} overflowed horizontally at ${viewport.width}`);
-      assert.ok(report.cards.length > 0, `${pagePath} rendered no cards at ${viewport.width}`);
-      for (const card of report.cards) {
-        assert.ok(card.cardLeft >= 0, `${card.labelText} card left edge is offscreen`);
-        assert.ok(card.cardRight <= report.width + 1, `${card.labelText} card right edge is offscreen`);
-        assert.ok(card.labelLeft >= 0 && card.labelRight <= report.width + 1, `${card.labelText} label is offscreen`);
-        assert.ok(card.iconLeft >= 0 && card.iconRight <= report.width + 1, `${card.labelText} icon is offscreen`);
-        assert.ok(card.labelText.trim().length > 0, 'card label text is missing');
-      }
+      const context = await browser.newContext({ ...device });
+      const page = await context.newPage();
+      await page.goto(`http://127.0.0.1:${port}${pagePath}`, { waitUntil: 'networkidle' });
+      const label = `${deviceName} ${pagePath}`;
+      assertFits(await measure(page), `${label} after load`);
+      await page.waitForTimeout(3000);
+      assertFits(await measure(page), `${label} after 3s`);
+
+      await page.addStyleTag({
+        content: `
+          html, body, #root, .app, .menu, .menu__content, .portal-grid, .portal-button, .menu__petals, .intro {
+            overflow: visible !important;
+            overflow-x: visible !important;
+          }
+        `,
+      });
+      const unclipped = await page.evaluate(() => ({
+        width: window.innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+      }));
+      assert.ok(
+        unclipped.scrollWidth <= unclipped.width,
+        `${label} unclipped scrollWidth ${unclipped.scrollWidth} exceeds innerWidth ${unclipped.width}`,
+      );
+      await context.close();
     }
   }
   console.log('WEBKIT_LAYOUT_CHECK_PASS');
