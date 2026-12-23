@@ -111,6 +111,9 @@ const PortalButton = ({
         style={{ backgroundImage: background ? `url("${background}")` : backgroundGradient, backgroundPosition: `${backgroundPositionX}% ${backgroundPositionY}%`, backgroundSize: background ? `${backgroundScale * 100}% auto` : undefined }}
         aria-hidden="true"
       />
+      <span className="portal-button__glass" aria-hidden="true" />
+      <span className="portal-button__sheen" aria-hidden="true" />
+      <span className="portal-button__rim" aria-hidden="true" />
       <span className="portal-button__vignette" aria-hidden="true" />
       <span className="portal-button__icon-shell" aria-hidden="true">
         {icon ? (
