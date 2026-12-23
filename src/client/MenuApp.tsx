@@ -8,6 +8,8 @@ import {
   getSubredditLabel,
   getSubredditLink,
   getSubredditNameFromUrl,
+  getDemoAdminConfig,
+  getMonogram,
   getSubredditTitle,
   normalizeSubredditName,
 } from '../shared/subreddit';
@@ -112,10 +114,20 @@ const PortalButton = ({
       <span className="portal-button__vignette" aria-hidden="true" />
       <span className="portal-button__icon-shell" aria-hidden="true">
         {icon ? (
-          <img className="portal-button__icon" src={icon} alt="" loading="lazy" decoding="async" />
-        ) : (
-          <span className="portal-button__icon-placeholder" />
-        )}
+          <img
+            className="portal-button__icon"
+            src={icon}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={(event) => {
+              event.currentTarget.style.display = 'none';
+              const fallback = event.currentTarget.nextElementSibling;
+              if (fallback instanceof HTMLElement) fallback.hidden = false;
+            }}
+          />
+        ) : null}
+        <span className="portal-button__icon-monogram" hidden={Boolean(icon)}>{label === 'Subreddit Menu' ? '☰' : getMonogram(label)}</span>
       </span>
       <span className="portal-button__content">
         <span className="portal-button__label">{label}</span>
@@ -151,7 +163,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
       })
       .catch((error) => {
         console.warn('Using bundled community navigation configuration:', error);
-        setConfig(APP_CONFIG);
+        setConfig({ ...APP_CONFIG, buttons: getDemoAdminConfig().buttons });
         setConfigLoaded(true);
       });
   }, []);
@@ -232,19 +244,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
       }));
 
     if (configuredButtons.length > 0) return [subredditMenuButton, ...configuredButtons];
-
-    const placeholders = [
-      { label: 'Subreddit 1', accent: '#b18cff', backgroundGradient: 'linear-gradient(120deg, #1b1b2f, #3d2c63, #090a12)' },
-      { label: 'Subreddit 2', accent: '#6ecbff', backgroundGradient: 'linear-gradient(120deg, #10243a, #164b63, #07121f)' },
-      { label: 'Subreddit 3', accent: '#ff8fcf', backgroundGradient: 'linear-gradient(120deg, #35162f, #6b315b, #120914)' },
-      { label: 'Subreddit 4', accent: '#8ff0c8', backgroundGradient: 'linear-gradient(120deg, #102f2b, #1d5c50, #071513)' },
-    ].map((button) => ({
-      ...button,
-      onClick: () => {},
-      disabled: true,
-    }));
-
-    return [subredditMenuButton, ...placeholders];
+    return [subredditMenuButton];
   }, [client.subredditName, config.buttons, configLoaded]);
 
   const pageCount = Math.max(1, Math.ceil(portals.length / INLINE_PAGE_SIZE));
@@ -314,6 +314,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
             <div className="menu__header-copy">
               <p className="menu__eyebrow">{subredditLabel}</p>
               <h1 className="menu__title">Welcome {client.username ?? 'traveler'}</h1>
+              <p className="menu__explainer">Tap a community to visit it</p>
               <p className="menu__presence" aria-live="polite">
                 <span className={`menu__live-dot${presence.live ? ' menu__live-dot--on' : ''}`} />
                 {presence.count > 0 ? `${presence.count} here now` : 'Live community menu'}
@@ -339,6 +340,13 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
             {visiblePortals.map((portal, index) => (
               <PortalButton key={`${portal.label}-${index}`} {...portal} index={index} />
             ))}
+            {configLoaded && (config.buttons ?? []).filter((button) => button.enabled !== false).length === 0 && (
+              <p className="menu__empty">
+                {isModerator
+                  ? 'No destinations yet. Open Settings to add Safe for Work subreddit buttons.'
+                  : 'More communities will appear here once moderators add them.'}
+              </p>
+            )}
           </div>
 
           <div className="menu__controls">

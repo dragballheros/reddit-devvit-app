@@ -6,6 +6,9 @@ import {
   normalizeManagedSubredditName,
   resolveRuntimeAdminPostId,
   sanitizeAdminConfigMedia,
+  getDemoAdminConfig,
+  getMonogram,
+  isUnconfiguredAdminConfig,
 } from '../src/shared/subreddit.ts';
 
 assert.equal(isAdminPanelPostData({ portalAdmin: true, portalConfig: 'compressed' }), true);
@@ -97,6 +100,13 @@ assert.match(server, /media\.upload\(/, 'asset uploads must use the Devvit media
 assert.doesNotMatch(server, /entry: 'admin'/, 'the app must not create a separate admin post type');
 assert.match(server, /entry: 'default'/, 'posts must use the single default entrypoint');
 assert.match(server, /ensureExamplePost/, 'install and menu flows must create or restore the example post');
+assert.match(server, /seedDemoConfig/, 'example posts must be seeded with demo destinations');
+assert.match(server, /settings\.communityIcon/, 'demo icons must come from Reddit community icons');
+assert.match(server, /media\.upload\(\{ url: icon, type: 'image' \}\)/, 'community icons should be re-uploaded through Devvit media when possible');
+assert.equal(getDemoAdminConfig().buttons.length, 5);
+assert.equal(isUnconfiguredAdminConfig({ buttons: [] }), true);
+assert.equal(getMonogram('Ask Reddit'), 'AR');
+assert.equal(getMonogram('Science'), 'SC');
 
 const config = await readFile(new URL('../devvit.json', import.meta.url), 'utf8');
 assert.match(config, /"default"/);

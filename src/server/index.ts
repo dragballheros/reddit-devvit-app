@@ -4,12 +4,15 @@ import { createServer, getServerPort, reddit, context, redis, media, realtime } 
 import { inflateSync, deflateSync } from 'node:zlib';
 import {
   APP_CONFIG,
-  getDefaultAdminConfig,
+  getDemoAdminConfig,
   getSubredditLink,
   getSubredditNameFromUrl,
+  isRedditHostedMediaUrl,
+  isUnconfiguredAdminConfig,
   normalizeManagedSubredditName,
   normalizeSubredditName,
   sanitizeAdminConfigMedia,
+  sanitizeMediaUrl,
   type AdminConfig,
   type AppConfig,
   type RealtimeNavMessage,
@@ -23,7 +26,9 @@ const TARGET_POSTS_KEY = 'community-portal:target-posts';
 const CONFIG_KEY = 'community-portal:config';
 const EXAMPLE_POST_KEY = 'community-portal:example-post';
 const PRESENCE_TTL_MS = 40_000;
-const EXAMPLE_POST_TITLE = 'Community Navigation';
+const EXAMPLE_POST_TITLE = 'Community Navigation: tap a community to visit it';
+const EXAMPLE_POST_FALLBACK = 'Community Navigation is a Safe for Work menu of related subreddits. Tap a community to visit it. Moderators of this subreddit can open Settings to change the destinations.';
+const ICON_CACHE_PREFIX = 'community-portal:icon:';
 
 type RedditPostId = `t3_${string}`;
 
@@ -107,8 +112,61 @@ const getRuntimeConfig = async (): Promise<AdminConfig> => {
   const fromLegacyAdmin = await getAdminConfigFromPost(legacyAdminPostId);
   if (fromLegacyAdmin) return fromLegacyAdmin;
 
-  return getDefaultAdminConfig();
+  return getDemoAdminConfig();
 };
+
+const normalizeCommunityIconUrl = (value?: string): string | undefined => {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  try {
+    const parsed = new URL(value.trim());
+    if (parsed.protocol === 'http:') parsed.protocol = 'https:';
+    return sanitizeMediaUrl(parsed.toString()) ?? (isRedditHostedMediaUrl(parsed.toString()) ? parsed.toString() : undefined);
+  } catch {
+    return undefined;
+  }
+};
+
+const getCommunityIconUrl = async (subredditName: string): Promise<string | undefined> => {
+  const cacheKey = `${ICON_CACHE_PREFIX}${normalizeSubredditName(subredditName)}`;
+  const cached = sanitizeMediaUrl(await redis.get(cacheKey) ?? undefined);
+  if (cached) return cached;
+  try {
+    const subreddit = await reddit.getSubredditByName(subredditName);
+    if (subreddit.nsfw) return undefined;
+    const icon = normalizeCommunityIconUrl(subreddit.settings.communityIcon);
+    if (!icon) return undefined;
+    try {
+      const uploaded = await media.upload({ url: icon, type: 'image' });
+      const hosted = sanitizeMediaUrl(uploaded.mediaUrl) ?? icon;
+      await redis.set(cacheKey, hosted);
+      return hosted;
+    } catch (error) {
+      console.warn('Could not re-upload community icon; using the Reddit-hosted icon URL.', subredditName, error);
+      await redis.set(cacheKey, icon);
+      return icon;
+    }
+  } catch (error) {
+    console.warn('Could not load community icon', subredditName, error);
+    return undefined;
+  }
+};
+
+const hydrateConfigIcons = async (config: AdminConfig): Promise<AdminConfig> => {
+  const buttons = [];
+  for (const button of config.buttons) {
+    if (sanitizeMediaUrl(button.icon)) {
+      buttons.push(button);
+      continue;
+    }
+    const subredditName = getSubredditNameFromUrl(button.url);
+    const icon = subredditName ? await getCommunityIconUrl(subredditName) : undefined;
+    buttons.push(icon ? { ...button, icon } : button);
+  }
+  return { ...config, buttons };
+};
+
+const seedDemoConfig = async (): Promise<AdminConfig> =>
+  hydrateConfigIcons(getDemoAdminConfig());
 
 const getTargetPosts = async (): Promise<TargetPostRecord[]> => {
   const value = await redis.get(TARGET_POSTS_KEY);
@@ -309,7 +367,8 @@ const navigationPostData = (config: AdminConfig) => ({
 });
 
 const createNavigationPost = async (subredditName: string, config?: AdminConfig) => {
-  const saved = config ?? await getRuntimeConfig();
+  const base = config ?? await getRuntimeConfig();
+  const saved = isUnconfiguredAdminConfig(base) ? await seedDemoConfig() : await hydrateConfigIcons(base);
   const encoded = encodeConfig(saved);
   const post = await reddit.submitCustomPost({
     subredditName,
@@ -317,7 +376,7 @@ const createNavigationPost = async (subredditName: string, config?: AdminConfig)
     entry: 'default',
     postData: encoded.length <= 1800 ? navigationPostData(saved) : { updatedAt: Date.now() },
     textFallback: {
-      text: 'Community Navigation helps members find related SFW subreddits. Open this post in the Reddit app or new Reddit to use the interactive menu.',
+      text: EXAMPLE_POST_FALLBACK,
     },
     styles: {
       backgroundColor: '#070014FF',
@@ -335,18 +394,30 @@ const ensureExamplePost = async (subredditName: string) => {
     try {
       const existing = await reddit.getPostById(existingId);
       if (normalizeSubredditName(existing.subredditName) === normalizeSubredditName(subredditName)) {
+        const current = await getAdminConfigFromPost(existingId) ?? await getRedisConfig();
+        if (isUnconfiguredAdminConfig(current)) {
+          const seeded = await seedDemoConfig();
+          const encoded = encodeConfig(seeded);
+          await redis.set(CONFIG_KEY, encoded);
+          if (encoded.length <= 1800) await existing.setPostData(navigationPostData(seeded));
+        }
         return existing;
       }
     } catch {
       // Recreate a missing or deleted example post.
     }
   }
-  return createNavigationPost(subredditName, await getRedisConfig() ?? getDefaultAdminConfig());
+  const existingConfig = await getRedisConfig();
+  return createNavigationPost(
+    subredditName,
+    isUnconfiguredAdminConfig(existingConfig) ? await seedDemoConfig() : existingConfig,
+  );
 };
 
 app.get('/api/runtime-config', async (c) => {
   try {
-    const adminConfig = await getRuntimeConfig();
+    const loadedConfig = await getRuntimeConfig();
+    const adminConfig = await hydrateConfigIcons(loadedConfig);
     const subredditName = context.subredditName;
     const isModerator = subredditName ? await isCurrentUserModerator(subredditName) : false;
     const presence = context.postId ? await readPresence(context.postId) : { count: 0, names: [] };

@@ -260,7 +260,15 @@ export type RealtimeNavMessage =
   | { type: 'config-updated'; updatedAt: number };
 
 
-export const getDefaultAdminConfig = (): AdminConfig => ({
+export const DEMO_DESTINATIONS = [
+  { id: 'demo-askreddit', label: 'Ask Reddit', name: 'AskReddit', accent: '#ff8c42', backgroundGradient: 'linear-gradient(120deg, #3a1d0d, #7a3b16, #140b07)' },
+  { id: 'demo-science', label: 'Science', name: 'science', accent: '#6ecbff', backgroundGradient: 'linear-gradient(120deg, #10243a, #164b63, #07121f)' },
+  { id: 'demo-books', label: 'Books', name: 'books', accent: '#b18cff', backgroundGradient: 'linear-gradient(120deg, #1b1b2f, #3d2c63, #090a12)' },
+  { id: 'demo-space', label: 'Space', name: 'space', accent: '#8ff0c8', backgroundGradient: 'linear-gradient(120deg, #102f2b, #1d5c50, #071513)' },
+  { id: 'demo-til', label: 'Today I Learned', name: 'todayilearned', accent: '#ff8fcf', backgroundGradient: 'linear-gradient(120deg, #35162f, #6b315b, #120914)' },
+] as const;
+
+export const getDemoAdminConfig = (): AdminConfig => ({
   version: 1,
   welcomeGif: undefined,
   welcomeGifVariants: [],
@@ -269,5 +277,26 @@ export const getDefaultAdminConfig = (): AdminConfig => ({
   customBackground: undefined,
   managedSubreddits: [],
   assets: [],
-  buttons: [],
+  buttons: DEMO_DESTINATIONS.map((destination) => ({
+    id: destination.id,
+    label: destination.label,
+    type: 'subreddit',
+    url: getSubredditLink(destination.name),
+    accent: destination.accent,
+    backgroundGradient: destination.backgroundGradient,
+    enabled: true,
+  })),
 });
+
+export const getDefaultAdminConfig = (): AdminConfig => getDemoAdminConfig();
+
+export const getMonogram = (label?: string | null): string => {
+  const cleaned = (label ?? '').replace(/^r\//i, '').replace(/[^a-z0-9]+/gi, ' ').trim();
+  if (!cleaned) return 'r/';
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[1]![0] ?? ''}`.toUpperCase();
+};
+
+export const isUnconfiguredAdminConfig = (config?: Pick<AdminConfig, 'buttons'> | null): boolean =>
+  !config || !Array.isArray(config.buttons) || config.buttons.length === 0;

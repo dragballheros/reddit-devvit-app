@@ -26,7 +26,7 @@ The inline card never uses an internal scroll panel, wheel hijacking, or `touch-
 ## How moderators configure the post
 
 1. Install the app in the subreddit.
-2. The install hook creates a **Community Navigation** example post. If it is missing, a moderator can use the subreddit menu action **Create Community Navigation Post**.
+2. The install hook creates a **Community Navigation** example post with Safe for Work demo destinations. If it is missing, a moderator can use the subreddit menu action **Create Community Navigation Post**.
 3. Open that post as a moderator of the same subreddit. The **Settings** button appears in the top-right corner.
 4. Settings opens in Expanded Mode. Add SFW welcome media, destinations, and assets, then choose **Save & Apply**.
 5. Ordinary members never see the Settings button. Every settings, save, and upload route rechecks live moderator status on the server.
