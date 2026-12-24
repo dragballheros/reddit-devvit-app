@@ -107,11 +107,11 @@ void main() {
   float tongues = noise(vec2(flow.x * 1.7, flow.y * 0.62) + warp2 * 1.8);
   float height = uv.y / max(reach, 0.05);
   float lick = (n - 0.48) * 0.78 + (tongues - 0.5) * 0.34;
-  float body = smoothstep(1.08, 0.02, height + lick);
+  float body = 1.0 - smoothstep(0.02, 1.08, height + lick);
   float density = body * smoothstep(0.18, 0.74, n * 0.62 + tongues * 0.38 + (1.0 - height) * 0.28);
-  float side = edgeMask(uv) * smoothstep(0.7, 0.0, uv.y) * smoothstep(0.38, 0.8, n) * burst;
+  float side = edgeMask(uv) * (1.0 - smoothstep(0.0, 0.7, uv.y)) * smoothstep(0.38, 0.8, n) * burst;
   density = max(density, side * 0.7);
-  float core = pow(max(density, 0.0), 1.55) * smoothstep(0.48, 0.0, height) * smoothstep(0.42, 0.78, n);
+  float core = pow(max(density, 0.0), 1.55) * (1.0 - smoothstep(0.0, 0.48, height)) * smoothstep(0.42, 0.78, n);
   float temp = clamp(density * 0.38 + core * 0.78 + tongues * 0.05, 0.0, 1.0);
   vec3 fireCol = blackbody(temp);
   fireCol += vec3(1.0, 0.55, 0.12) * pow(core, 2.1) * 0.55;
@@ -120,7 +120,7 @@ void main() {
   vec2 heatUv = vec2(uv.x * 8.5, uv.y * 5.2 - uTime * 2.4);
   vec2 shimmer = vec2(noise(heatUv) - 0.5, noise(heatUv + 4.7) - 0.5);
   shimmer += vec2(noise(heatUv * 2.1 + 2.2) - 0.5, noise(heatUv * 2.1 + 6.1) - 0.5) * 0.45;
-  float heat = smoothstep(reach + 0.22, 0.0, uv.y) * burst;
+  float heat = (1.0 - smoothstep(0.0, reach + 0.22, uv.y)) * burst;
   shimmer *= mix(0.028, 0.008, idle) * heat;
 
   vec3 col = fireCol;
@@ -344,7 +344,7 @@ void main() {
     front -= vec3(0.18, 0.08, 0.1) * vein * facing;
     vec3 rear = mix(vec3(0.46, 0.14, 0.26), vec3(0.82, 0.48, 0.56), shade);
     vec3 petalCol = mix(front, rear, back);
-    float rim = smoothstep(0.04, -0.04, sd) * (1.0 - facing) * 0.28;
+    float rim = (1.0 - smoothstep(-0.04, 0.04, sd)) * (1.0 - facing) * 0.28;
     petalCol += vec3(1.0, 0.9, 0.9) * rim;
     petalCol *= 0.82 + 0.18 * depth;
     petalCol *= 0.9 + 0.1 * noise(q * 7.0 + fi);
@@ -1035,7 +1035,36 @@ export const startWelcomeEffect = (
   onDone?: () => void,
 ) => {
   if (webglTooSlow()) return startCanvasFallback(canvas, effect, mode, onDone);
-  return startWebGLEffect(canvas, effect, mode, onDone) ?? startCanvasFallback(canvas, effect, mode, onDone);
+
+  let webglCleanup: (() => void) | null = null;
+  try {
+    webglCleanup = startWebGLEffect(canvas, effect, mode, onDone);
+  } catch (error) {
+    console.warn('Welcome effect WebGL startup failed; using Canvas 2D.', error);
+  }
+  if (webglCleanup) return webglCleanup;
+
+  // Once getContext('webgl') succeeds, the same canvas cannot switch to 2D.
+  // Use a sibling canvas for the fallback if shader compilation or linking
+  // fails after the WebGL context has been acquired.
+  const parent = canvas.parentElement;
+  if (!parent) return startCanvasFallback(canvas, effect, mode, onDone);
+  const fallbackCanvas = document.createElement('canvas');
+  fallbackCanvas.className = canvas.className;
+  fallbackCanvas.setAttribute('aria-hidden', 'true');
+  Object.assign(fallbackCanvas.style, {
+    position: 'absolute',
+    inset: '0',
+    width: '100%',
+    height: '100%',
+    pointerEvents: 'none',
+  });
+  parent.appendChild(fallbackCanvas);
+  const fallbackCleanup = startCanvasFallback(fallbackCanvas, effect, mode, onDone);
+  return () => {
+    fallbackCleanup();
+    fallbackCanvas.remove();
+  };
 };
 
 export const prefersReducedMotion = () =>
