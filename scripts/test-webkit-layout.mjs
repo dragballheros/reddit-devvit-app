@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { devices, webkit } from 'playwright';
 
-const root = new URL('../dist/client', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../dist/client/', import.meta.url));
 const mime = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -14,7 +15,7 @@ const mime = {
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-  const file = url.pathname === '/' ? '/splash.html' : url.pathname;
+  const file = url.pathname === '/' ? 'splash.html' : url.pathname.replace(/^\\/+/, '');
   try {
     const body = await readFile(join(root, file));
     res.writeHead(200, { 'content-type': mime[extname(file)] ?? 'application/octet-stream' });
