@@ -1,7 +1,7 @@
 import './index.css';
 
 import { navigateTo, requestExpandedMode } from '@devvit/web/client';
-import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   APP_CONFIG,
   getSubredditAboutLink,
@@ -22,7 +22,24 @@ import { WelcomeEffectLayer } from './WelcomeEffectLayer';
 import { prefersReducedMotion, WELCOME_BURST_MS } from './welcomeEffects';
 
 const INTRO_DURATION_MS = 1900;
-const INLINE_PAGE_SIZE = 3;
+
+const readGap = (style: CSSStyleDeclaration) => {
+  const gap = Number.parseFloat(style.rowGap || style.gap);
+  return Number.isFinite(gap) ? gap : 0;
+};
+
+const cardsThatFit = (grid: HTMLElement) => {
+  const style = getComputedStyle(grid);
+  const padding = (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0);
+  const gap = readGap(style);
+  const available = grid.clientHeight - padding;
+  const cards = [...grid.querySelectorAll<HTMLElement>('.portal-button')];
+  const measured = cards.reduce((tallest, card) => Math.max(tallest, card.getBoundingClientRect().height), 0);
+  const fallback = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--portal-height')) || 72;
+  const cardHeight = measured > 0 ? Math.max(measured, 44) : Math.max(fallback, 44);
+  if (available <= 0) return 1;
+  return Math.max(1, Math.floor((available + gap) / (cardHeight + gap)));
+};
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
@@ -157,23 +174,32 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
   const [config, setConfig] = useState(APP_CONFIG);
   const [viewerUsername, setViewerUsername] = useState<string | null>(null);
   const [runtimeSubredditName, setRuntimeSubredditName] = useState<string | null>(null);
+  const [communityIcon, setCommunityIcon] = useState<string | null>(null);
+  const [communityIconFailed, setCommunityIconFailed] = useState(false);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [isModerator, setIsModerator] = useState(false);
   const [channel, setChannel] = useState<string | null>(null);
   const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(1);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const pageSizeRef = useRef(1);
+  const pageRef = useRef(0);
+  pageRef.current = page;
   const isAndroid = client.clientName === 'ANDROID';
   const isInline = mode === 'inline';
 
   const loadConfig = useCallback(() => {
     fetch('/api/runtime-config')
       .then((response) => response.json())
-      .then((payload: { config?: typeof APP_CONFIG; isModerator?: boolean; channel?: string | null; username?: string | null; subredditName?: string | null }) => {
+      .then((payload: { config?: typeof APP_CONFIG; isModerator?: boolean; channel?: string | null; username?: string | null; subredditName?: string | null; communityIcon?: string | null }) => {
         if (payload.config) setConfig(payload.config);
         setIsModerator(Boolean(payload.isModerator));
         setChannel(payload.channel ?? null);
         setViewerUsername(payload.username?.trim() || null);
         setRuntimeSubredditName(payload.subredditName?.trim() || null);
+        setCommunityIcon(payload.communityIcon?.trim() || null);
+        setCommunityIconFailed(false);
         setConfigLoaded(true);
       })
       .catch((error) => {
@@ -226,6 +252,8 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
   const subredditLabel = activeSubredditName ? getSubredditTitle(activeSubredditName) : 'Community';
   const currentSubredditName = normalizeSubredditName(activeSubredditName);
   const greeting = viewerUsername ? `Welcome, u/${viewerUsername}` : 'Welcome traveler';
+  const introMonogram = getMonogram(currentSubredditName || subredditTitle);
+  const showIntroIcon = Boolean(communityIcon) && !communityIconFailed;
 
   useEffect(() => {
     setReducedMotion(prefersReducedMotion());
@@ -301,13 +329,44 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
     return [subredditMenuButton];
   }, [client.subredditName, config.buttons, configLoaded]);
 
-  const pageCount = Math.max(1, Math.ceil(portals.length / INLINE_PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(portals.length / pageSize));
   const visiblePortals = isInline
-    ? portals.slice(page * INLINE_PAGE_SIZE, page * INLINE_PAGE_SIZE + INLINE_PAGE_SIZE)
+    ? portals.slice(page * pageSize, page * pageSize + pageSize)
     : portals;
 
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+
+    const measure = () => {
+      const nextSize = cardsThatFit(grid);
+      if (nextSize === pageSizeRef.current) return;
+      const firstVisible = pageRef.current * pageSizeRef.current;
+      pageSizeRef.current = nextSize;
+      setPageSize(nextSize);
+      const nextPageCount = Math.max(1, Math.ceil(Math.max(portals.length, 1) / nextSize));
+      const nextPage = Math.min(Math.floor(firstVisible / nextSize), nextPageCount - 1);
+      setPage(nextPage);
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(grid);
+    const header = grid.previousElementSibling;
+    const controls = grid.nextElementSibling;
+    if (header instanceof HTMLElement) observer.observe(header);
+    if (controls instanceof HTMLElement) observer.observe(controls);
+    window.addEventListener('resize', measure);
+    window.addEventListener('orientationchange', measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('orientationchange', measure);
+    };
+  }, [configLoaded, introStage, isInline, portals.length, pageSize, page]);
+
   useEffect(() => {
-    if (page > pageCount - 1) setPage(0);
+    if (page > pageCount - 1) setPage(Math.max(0, pageCount - 1));
   }, [page, pageCount]);
 
   const openExpanded = (event: React.MouseEvent<HTMLButtonElement>, screen: 'menu' | 'settings') => {
@@ -392,7 +451,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
             )}
           </header>
 
-          <div className="portal-grid" aria-label="Community navigation">
+          <div className="portal-grid" aria-label="Community navigation" ref={gridRef} data-page-size={pageSize}>
             {visiblePortals.map((portal, index) => (
               <PortalButton key={`${portal.label}-${index}`} {...portal} index={index} />
             ))}
@@ -423,11 +482,12 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
       </section>
 
       {hasWelcomeGif && (
-        <section className={`intro ${introStage === 'burst' ? 'intro--revealing' : ''} ${isIntroHidden ? 'intro--hidden' : ''}`}>
+        <section className={`intro ${introStage === 'burst' ? 'intro--revealing' : ''} ${introStage === 'burst' && (playedEffect === 'water' || playedEffect === 'fire') ? 'intro--refract' : ''} ${isIntroHidden ? 'intro--hidden' : ''}`}>
           <img
             className="intro__media intro__media--wide"
             src={sessionGifSrc}
             alt="Welcome animation"
+            crossOrigin="anonymous"
             loading="eager"
             decoding="sync"
             fetchPriority="high"
@@ -444,16 +504,33 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
                 : {}),
             }}
           />
-          <div className="intro__title" aria-label={subredditTitle}>
-            {Array.from(subredditTitle).map((char, index) => (
-              <span
-                key={`${char}-${index}`}
-                className="intro__title-letter"
-                style={{ animationDelay: `${index * 0.06}s` }}
-              >
-                {char === ' ' ? '\u00A0' : char}
-              </span>
-            ))}
+          <div className="intro__identity">
+            <div className="intro__icon-shell" aria-hidden="true">
+              {showIntroIcon ? (
+                <img
+                  className="intro__icon"
+                  src={communityIcon ?? ''}
+                  alt=""
+                  crossOrigin="anonymous"
+                  loading="eager"
+                  decoding="sync"
+                  onError={() => setCommunityIconFailed(true)}
+                />
+              ) : (
+                <span className="intro__icon-monogram">{introMonogram}</span>
+              )}
+            </div>
+            <div className="intro__title" aria-label={subredditTitle}>
+              {Array.from(subredditTitle).map((char, index) => (
+                <span
+                  key={`${char}-${index}`}
+                  className="intro__title-letter"
+                  style={{ animationDelay: `${index * 0.06}s` }}
+                >
+                  {char === ' ' ? '\u00A0' : char}
+                </span>
+              ))}
+            </div>
           </div>
           {introStage === 'burst' && playedEffect !== 'default' && (
             <WelcomeEffectLayer effect={playedEffect} mode="burst" className="intro__effect" onDone={() => setIntroStage('done')} />

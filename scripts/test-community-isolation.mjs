@@ -76,11 +76,36 @@ assert.equal(sanitized.buttons[0]?.background, 'https://i.redd.it/bg.png');
 assert.equal(sanitized.welcomeTransition, 'default');
 assert.equal(sanitized.welcomeTransitionLoop, false);
 assert.equal(sanitizeWelcomeTransition('fire'), 'fire');
+assert.equal(sanitizeWelcomeTransition('glass'), 'default');
 assert.equal(sanitizeWelcomeTransition('nope'), 'default');
 assert.equal(resolveWelcomeEffect('water'), 'water');
 assert.equal(resolveWelcomeEffect('random', () => 0), 'fire');
+assert.equal(resolveWelcomeEffect('glass'), 'default');
 assert.equal(getDemoAdminConfig().welcomeTransition, 'default');
 assert.equal(getDemoAdminConfig().welcomeTransitionLoop, false);
+const picker = await readFile(new URL('../src/client/TransitionPicker.tsx', import.meta.url), 'utf8');
+assert.doesNotMatch(picker, /glass|Glass|shatter/, 'picker must not offer the Glass transition');
+assert.match(picker, /id: 'fire'/);
+assert.match(picker, /id: 'water'/);
+assert.match(picker, /id: 'petals'/);
+assert.match(picker, /id: 'light'/);
+const effectsSource = await readFile(new URL('../src/client/welcomeEffects.ts', import.meta.url), 'utf8');
+assert.doesNotMatch(effectsSource, /glass|Glass|shatter/, 'welcome effects must not include the Glass transition');
+assert.ok(
+  !effectsSource.includes('smoothstep(1.08, 0.02') &&
+  !effectsSource.includes('smoothstep(0.7, 0.0') &&
+  !effectsSource.includes('smoothstep(0.48, 0.0') &&
+  !effectsSource.includes('smoothstep(reach + 0.22, 0.0') &&
+  !effectsSource.includes('smoothstep(0.04, -0.04'),
+  'GLSL smoothstep edges must be ascending to avoid undefined results',
+);
+assert.ok(effectsSource.includes("const fallbackCanvas = document.createElement('canvas');"), 'failed WebGL initialization must use a fresh canvas for 2D fallback');
+assert.ok(effectsSource.includes('fallbackCanvas.remove();'), 'the fallback canvas must be removed during cleanup');
+assert.match(effectsSource, /blackbody/);
+assert.match(effectsSource, /caustic/);
+assert.match(effectsSource, /petalSdf/);
+assert.match(effectsSource, /getContext\('webgl'/);
+assert.match(effectsSource, /startCanvasFallback/);
 
 const server = await readFile(new URL('../src/server/index.ts', import.meta.url), 'utf8');
 const route = (path, method = 'post') => {

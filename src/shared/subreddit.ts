@@ -34,21 +34,24 @@ export type ManagedAsset = { id: string; name: string; url: string; type: 'image
 
 export type WelcomeGifFit = 'natural' | 'canvas';
 export type BackgroundStyle = 'petals' | 'custom';
-export type WelcomeTransition = 'default' | 'fire' | 'water' | 'petals' | 'glass' | 'light' | 'random';
+export type WelcomeTransition = 'default' | 'fire' | 'water' | 'petals' | 'light' | 'random';
 export type WelcomeEffectName = Exclude<WelcomeTransition, 'default' | 'random'>;
 
-export const WELCOME_TRANSITIONS: WelcomeTransition[] = ['default', 'fire', 'water', 'petals', 'glass', 'light', 'random'];
-export const WELCOME_EFFECTS: WelcomeEffectName[] = ['fire', 'water', 'petals', 'glass', 'light'];
+export const WELCOME_TRANSITIONS: WelcomeTransition[] = ['default', 'fire', 'water', 'petals', 'light', 'random'];
+export const WELCOME_EFFECTS: WelcomeEffectName[] = ['fire', 'water', 'petals', 'light'];
 
-export const sanitizeWelcomeTransition = (value: unknown): WelcomeTransition =>
-  typeof value === 'string' && (WELCOME_TRANSITIONS as string[]).includes(value)
+export const sanitizeWelcomeTransition = (value: unknown): WelcomeTransition => {
+  if (value === 'glass') return 'default';
+  return typeof value === 'string' && (WELCOME_TRANSITIONS as string[]).includes(value)
     ? value as WelcomeTransition
     : 'default';
+};
 
-export const resolveWelcomeEffect = (transition: WelcomeTransition, random: () => number = Math.random): WelcomeEffectName | 'default' => {
-  if (transition === 'random') return WELCOME_EFFECTS[Math.floor(random() * WELCOME_EFFECTS.length)] ?? 'fire';
-  if (transition === 'default') return 'default';
-  return transition;
+export const resolveWelcomeEffect = (transition: WelcomeTransition | string, random: () => number = Math.random): WelcomeEffectName | 'default' => {
+  const sanitized = sanitizeWelcomeTransition(transition);
+  if (sanitized === 'random') return WELCOME_EFFECTS[Math.floor(random() * WELCOME_EFFECTS.length)] ?? 'fire';
+  if (sanitized === 'default') return 'default';
+  return sanitized;
 };
 
 export type AdminConfig = {

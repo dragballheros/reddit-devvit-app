@@ -154,6 +154,16 @@ try {
       await page.waitForTimeout(3000);
       assertFits(await measure(page), `${label} after 3s`);
       await assertGlassCoversCards(page, `${label} after 3s`);
+      if (pagePath === '/splash.html' && deviceName === 'iPhone 14 Pro Max') {
+        const paging = await page.evaluate(() => ({
+          rendered: document.querySelectorAll('.portal-button').length,
+          pageSize: Number(document.querySelector('.portal-grid')?.getAttribute('data-page-size') || 0),
+          cardHeight: document.querySelector('.portal-button')?.getBoundingClientRect().height ?? 0,
+        }));
+        assert.ok(paging.pageSize > 3, `inline page size stayed at ${paging.pageSize}`);
+        assert.ok(paging.rendered > 3, `inline rendered only ${paging.rendered} cards`);
+        assert.ok(paging.cardHeight >= 44, `inline card height ${paging.cardHeight} is below 44px`);
+      }
 
       await page.addStyleTag({
         content: `
@@ -176,7 +186,7 @@ try {
   }
 
   const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
-  for (const effect of ['fire', 'water', 'petals', 'glass', 'light']) {
+  for (const effect of ['fire', 'water', 'petals', 'light']) {
     const context = await browser.newContext({ ...devices['iPhone 14 Pro Max'] });
     const page = await context.newPage();
     await page.route('**/api/runtime-config', (route) => route.fulfill({
@@ -197,6 +207,52 @@ try {
     await page.waitForSelector('.intro--revealing', { timeout: 8000 });
     await page.waitForTimeout(600);
     assertFits(await measure(page), `iPhone 14 Pro Max ${effect} mid-transition`);
+    await context.close();
+  }
+
+  for (const communityIcon of ['/icon.png', null]) {
+    const context = await browser.newContext({ ...devices['iPhone 14 Pro Max'] });
+    const page = await context.newPage();
+    await page.route('**/api/runtime-config', (route) => route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        config: {
+          welcomeGif: '/welcome.png',
+          welcomeGifVariants: ['/welcome.png'],
+          welcomeTransition: 'default',
+          buttons: [],
+        },
+        isModerator: false,
+        username: 'AdOrganic5285',
+        subredditName: 'communitypro_dev',
+        communityIcon,
+      }),
+    }));
+    await page.route('**/welcome.png', (route) => route.fulfill({ contentType: 'image/png', body: pixel }));
+    await page.route('**/icon.png', (route) => route.fulfill({ contentType: 'image/png', body: pixel }));
+    await page.goto(`http://127.0.0.1:${port}/expanded.html`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('.intro__icon-shell', { timeout: 8000 });
+    const intro = await page.evaluate(() => {
+      const shell = document.querySelector('.intro__icon-shell');
+      const box = shell?.getBoundingClientRect();
+      return {
+        width: window.innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        scrollX: window.scrollX,
+        iconWidth: box?.width ?? 0,
+        iconLeft: box?.left ?? -1,
+        iconRight: box?.right ?? 9999,
+        hasImage: Boolean(document.querySelector('.intro__icon')),
+        monogram: document.querySelector('.intro__icon-monogram')?.textContent ?? '',
+      };
+    });
+    const label = communityIcon ? 'intro with icon' : 'intro without icon';
+    assert.equal(intro.scrollWidth, intro.width, `${label} scrollWidth ${intro.scrollWidth} != ${intro.width}`);
+    assert.equal(intro.scrollX, 0, `${label} scrollX ${intro.scrollX}`);
+    assert.ok(intro.iconWidth / intro.width >= 0.4 && intro.iconWidth / intro.width <= 0.45, `${label} icon width ratio ${intro.iconWidth / intro.width}`);
+    assert.ok(intro.iconLeft >= 0 && intro.iconRight <= intro.width, `${label} icon overflowed`);
+    if (communityIcon) assert.equal(intro.hasImage, true, 'intro should show the community icon');
+    else assert.equal(intro.monogram, 'CD', 'intro should fall back to subreddit initials');
     await context.close();
   }
   console.log('WEBKIT_LAYOUT_CHECK_PASS');
