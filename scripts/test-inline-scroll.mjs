@@ -16,7 +16,7 @@ const mime = {
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-  const file = url.pathname === '/' ? 'splash.html' : url.pathname.replace(/^\\/+/, '');
+  const file = url.pathname === '/' ? 'splash.html' : url.pathname.slice(1);
   try {
     const body = await readFile(join(root, file));
     res.writeHead(200, { 'content-type': mime[extname(file)] ?? 'application/octet-stream' });
