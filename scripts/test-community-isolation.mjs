@@ -91,9 +91,16 @@ assert.match(picker, /id: 'petals'/);
 assert.match(picker, /id: 'light'/);
 const effectsSource = await readFile(new URL('../src/client/welcomeEffects.ts', import.meta.url), 'utf8');
 assert.doesNotMatch(effectsSource, /glass|Glass|shatter/, 'welcome effects must not include the Glass transition');
-assert.doesNotMatch(effectsSource, /smoothstep\\(\\s*(?:1\\.08\\s*,\\s*0\\.02|0\\.7\\s*,\\s*0\\.0|0\\.48\\s*,\\s*0\\.0|reach\\s*\\+\\s*0\\.22\\s*,\\s*0\\.0|0\\.04\\s*,\\s*-0\\.04)/, 'GLSL smoothstep edges must be ascending to avoid undefined results');
-assert.match(effectsSource, /fallbackCanvas = document.createElement\\('canvas'\\)/, 'failed WebGL initialization must use a fresh canvas for 2D fallback');
-assert.match(effectsSource, /fallbackCanvas\\.remove\\(\\)/, 'the fallback canvas must be removed during cleanup');
+assert.ok(
+  !effectsSource.includes('smoothstep(1.08, 0.02') &&
+  !effectsSource.includes('smoothstep(0.7, 0.0') &&
+  !effectsSource.includes('smoothstep(0.48, 0.0') &&
+  !effectsSource.includes('smoothstep(reach + 0.22, 0.0') &&
+  !effectsSource.includes('smoothstep(0.04, -0.04'),
+  'GLSL smoothstep edges must be ascending to avoid undefined results',
+);
+assert.ok(effectsSource.includes("const fallbackCanvas = document.createElement('canvas');"), 'failed WebGL initialization must use a fresh canvas for 2D fallback');
+assert.ok(effectsSource.includes('fallbackCanvas.remove();'), 'the fallback canvas must be removed during cleanup');
 assert.match(effectsSource, /blackbody/);
 assert.match(effectsSource, /caustic/);
 assert.match(effectsSource, /petalSdf/);
