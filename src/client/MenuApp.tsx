@@ -22,6 +22,7 @@ import { WelcomeEffectLayer } from './WelcomeEffectLayer';
 import { prefersReducedMotion, WELCOME_BURST_MS } from './welcomeEffects';
 
 const INTRO_DURATION_MS = 1900;
+const INLINE_PAGE_SIZE = 4;
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
@@ -158,6 +159,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
   const [communityIcon, setCommunityIcon] = useState<string | null>(null);
   const [communityIconFailed, setCommunityIconFailed] = useState(false);
   const [configLoaded, setConfigLoaded] = useState(false);
+  const [inlinePage, setInlinePage] = useState(0);
   const [isModerator, setIsModerator] = useState(false);
   const [channel, setChannel] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -186,25 +188,6 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
   useEffect(() => {
     loadConfig();
   }, [loadConfig]);
-
-  useEffect(() => {
-    const lockHorizontalScroll = () => {
-      if (window.scrollX !== 0 || document.documentElement.scrollLeft !== 0 || document.body.scrollLeft !== 0) {
-        window.scrollTo(0, window.scrollY);
-        document.documentElement.scrollLeft = 0;
-        document.body.scrollLeft = 0;
-      }
-    };
-    lockHorizontalScroll();
-    window.addEventListener('scroll', lockHorizontalScroll, { passive: true });
-    window.addEventListener('focusin', lockHorizontalScroll);
-    window.addEventListener('resize', lockHorizontalScroll);
-    return () => {
-      window.removeEventListener('scroll', lockHorizontalScroll);
-      window.removeEventListener('focusin', lockHorizontalScroll);
-      window.removeEventListener('resize', lockHorizontalScroll);
-    };
-  }, []);
 
   const presence = useLivePresence(channel, loadConfig);
 
@@ -302,7 +285,15 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
     return [subredditMenuButton];
   }, [client.subredditName, config.buttons, configLoaded]);
 
-  const visiblePortals = portals;
+  const inlinePageCount = Math.max(1, Math.ceil(portals.length / INLINE_PAGE_SIZE));
+  const currentInlinePage = Math.min(inlinePage, inlinePageCount - 1);
+  const visiblePortals = isInline
+    ? portals.slice(currentInlinePage * INLINE_PAGE_SIZE, (currentInlinePage + 1) * INLINE_PAGE_SIZE)
+    : portals;
+
+  useEffect(() => {
+    if (inlinePage !== currentInlinePage) setInlinePage(currentInlinePage);
+  }, [inlinePage, currentInlinePage]);
 
   const openExpanded = (event: React.MouseEvent<HTMLButtonElement>, screen: 'menu' | 'settings') => {
     try {
@@ -392,7 +383,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
             {configLoaded && (config.buttons ?? []).filter((button) => button.enabled !== false).length === 0 && (
               <p className="menu__empty">
                 {isModerator
-                  ? 'No destinations yet. Open Settings to add Safe for Work subreddit buttons.'
+                  ? 'No destinations yet. Open Settings to add community destinations.'
                   : 'More communities will appear here once moderators add them.'}
               </p>
             )}
@@ -400,9 +391,22 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
 
           <div className="menu__controls">
             {isInline && (
-              <button className="expand-button" type="button" onClick={(event) => openExpanded(event, 'menu')}>
-                Open full menu
-              </button>
+              <>
+                {inlinePageCount > 1 && (
+                  <>
+                    <button className="ghost-button" type="button" disabled={currentInlinePage === 0} onClick={() => setInlinePage((page) => Math.max(0, page - 1))}>
+                      Previous
+                    </button>
+                    <span className="menu__page" aria-live="polite">{currentInlinePage + 1} / {inlinePageCount}</span>
+                    <button className="ghost-button" type="button" disabled={currentInlinePage >= inlinePageCount - 1} onClick={() => setInlinePage((page) => Math.min(inlinePageCount - 1, page + 1))}>
+                      Next
+                    </button>
+                  </>
+                )}
+                <button className="expand-button" type="button" onClick={(event) => openExpanded(event, 'menu')}>
+                  Open full menu
+                </button>
+              </>
             )}
           </div>
         </div>
