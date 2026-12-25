@@ -139,10 +139,14 @@ assert.doesNotMatch(saveRoute, /submitCustomPost/, 'settings save must not creat
 assert.match(saveRoute, /normalizeSubredditName\(currentPost\.subredditName\).*normalizeSubredditName\(context\.subredditName\)/, 'the only post update must verify it belongs to the current subreddit');
 const clientMenu = await readFile(new URL('../src/client/MenuApp.tsx', import.meta.url), 'utf8');
 assert.doesNotMatch(clientMenu, /publishActivity|viewerUsername|Welcome, u\//, 'client must not publish activity or display server-resolved usernames');
+assert.match(clientMenu, /const INLINE_PAGE_SIZE = 4/, 'inline view must cap each page at four destinations');
+assert.match(clientMenu, /portals\.slice\(currentInlinePage \* INLINE_PAGE_SIZE, \(currentInlinePage \+ 1\) \* INLINE_PAGE_SIZE\)/, 'inline view must render only the current page');
+assert.match(clientMenu, /Open full menu/, 'expanded mode must remain available for the full destination list');
+assert.doesNotMatch(clientMenu, /lockHorizontalScroll|addEventListener\('focusin'/, 'layout must not rely on scroll-reset listeners');
 const presenceClient = await readFile(new URL('../src/client/useLivePresence.ts', import.meta.url), 'utf8');
 assert.doesNotMatch(presenceClient, /names|activity|message\.name|message\.label/, 'client presence UI must not process identities or navigation activity');
-assert.doesNotMatch(server, /isSubredditSfw|filterSfwConfig|unsafeSubreddits/, 'NSFW subreddit status must not block navigation or managed-community configuration');
-assert.match(server, /if \(subreddit\.nsfw\) return undefined/, 'NSFW community icons may be omitted without blocking their navigation destination');
+assert.doesNotMatch(server, /isSubredditSfw|filterSfwConfig|unsafeSubreddits/, 'community classification must not block navigation or managed-community configuration');
+assert.match(server, /if \(subreddit\.nsfw\) return undefined/, 'community icons can be omitted independently of their navigation destinations');
 assert.ok(server.includes('const moderators = await subreddit.getModerators().all()'), 'delegation must scan the full live moderator-team listing');
 assert.match(server, /await isCurrentUserModerator\(subredditName\)/, 'moderator access must revalidate live moderator status');
 assert.match(server, /media\.upload\(/, 'asset uploads must use the Devvit media plugin');
@@ -166,8 +170,12 @@ assert.match(config, /onAppInstall/);
 assert.doesNotMatch(config, /SUBMIT_POST|asUser/, 'the app must not request unused as-user post permissions');
 
 const css = await readFile(new URL('../src/client/index.css', import.meta.url), 'utf8');
-assert.match(css, /\.app--inline[\s\S]*?overflow:\s*visible/, 'inline content must expand naturally for page scrolling');
-assert.doesNotMatch(css, /touch-action:\s*none/, 'inline CSS must not block feed scrolling');
+const inlineLayout = css.slice(css.indexOf('html:has(.app--inline)'));
+assert.match(inlineLayout, /html:has\(\.app--inline\)[\s\S]*?height:\s*100%[\s\S]*?overflow:\s*hidden/, 'inline document must retain the fixed-height clipped viewport');
+assert.match(inlineLayout, /\.app--inline\s*\{[\s\S]*?height:\s*100%[\s\S]*?overflow:\s*hidden/, 'inline app must not expand beyond its post viewport');
+assert.match(inlineLayout, /\.app--inline \.menu__content\s*\{[\s\S]*?height:\s*100%[\s\S]*?overflow:\s*hidden/, 'inline content must be clipped within the fixed-height post');
+assert.doesNotMatch(inlineLayout, /overflow(?:-y)?:\s*visible/, 'inline layout must not enable document scrolling');
+assert.doesNotMatch(css, /touch-action:\s*none/, 'inline CSS must not block ordinary button interaction');
 assert.doesNotMatch(css, /overscroll-behavior:\s*none/, 'inline CSS must not lock overscroll');
 
 console.log('COMMUNITY_ISOLATION_TESTS_PASS');
