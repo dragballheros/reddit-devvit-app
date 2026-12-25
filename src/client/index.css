@@ -1084,49 +1084,40 @@ button { font: inherit; }
   }
 }
 
-/* Inline post content expands naturally so Reddit's page can scroll it. */
+/* The inline Devvit post has a fixed viewport. Full-list scrolling belongs in Expanded Mode. */
 html:has(.app--inline),
 body:has(.app--inline),
 #root:has(.app--inline) {
-  height: auto;
-  min-height: 100%;
-  overflow-x: hidden;
-  overflow-y: visible;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .app--inline {
-  height: auto;
-  min-height: 100%;
-  overflow: visible;
-  overflow-x: clip;
-  touch-action: pan-y;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: manipulation;
 }
 
 .app--inline .menu {
-  position: relative;
-  inset: auto;
-  min-height: 100%;
-  height: auto;
-  overflow: visible;
-  overflow-x: clip;
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
   align-items: stretch;
 }
 
 .app--inline .menu__content {
-  height: auto;
-  min-height: 100%;
-  overflow: visible;
-  overflow-x: clip;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .app--inline .portal-grid {
   height: auto;
   min-height: 0;
-  overflow: visible;
-  flex: 0 0 auto;
-}
-
-.app--inline .menu__controls .menu__page,
-.app--inline .menu__controls .ghost-button {
-  display: none;
+  overflow: hidden;
+  flex: 0 1 auto;
 }
