@@ -293,7 +293,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
       backgroundGradient: 'linear-gradient(120deg, #10243a, #164b63, #07121f)',
       onClick: () => {
         const destination = getSubredditAboutLink(client.subredditName);
-        publishActivity('Subreddit Menu');
+        publishActivity('subreddit-menu');
         if (destination) navigateTo(destination);
       },
     };
@@ -305,6 +305,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
         Boolean(getSubredditNameFromUrl(button.url))
       )
       .map((button) => ({
+        id: button.id,
         label: button.label,
         background: button.background,
         backgroundGradient: button.backgroundGradient,
@@ -320,7 +321,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
         onClick: () => {
           const subredditName = getSubredditNameFromUrl(button.url);
           const destination = getSubredditLink(subredditName);
-          publishActivity(button.label);
+          publishActivity(button.id);
           if (destination) navigateTo(destination);
         },
       }));

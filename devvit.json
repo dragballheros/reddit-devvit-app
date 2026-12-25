@@ -35,10 +35,7 @@
   "permissions": {
     "reddit": {
       "enable": true,
-      "scope": "moderator",
-      "asUser": [
-        "SUBMIT_POST"
-      ]
+      "scope": "moderator"
     },
     "redis": true,
     "media": true,

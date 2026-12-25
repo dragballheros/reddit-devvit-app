@@ -98,10 +98,10 @@ export const useLivePresence = (channel: string | null, onConfigUpdated?: () => 
   return presence;
 };
 
-export const publishActivity = (label: string) => {
+export const publishActivity = (buttonId: string) => {
   void fetch('/api/activity', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ label }),
+    body: JSON.stringify({ buttonId }),
   }).catch(() => undefined);
 };

@@ -30,6 +30,7 @@ const PRESENCE_TTL_MS = 40_000;
 const EXAMPLE_POST_TITLE = 'Community Navigation: tap a community to visit it';
 const EXAMPLE_POST_FALLBACK = 'Community Navigation is a Safe for Work menu of related subreddits. Tap a community to visit it. Moderators of this subreddit can open Settings to change the destinations.';
 const ICON_CACHE_PREFIX = 'community-portal:icon:';
+const SUBREDDIT_MENU_ACTIVITY_ID = 'subreddit-menu';
 
 type RedditPostId = `t3_${string}`;
 
@@ -95,25 +96,60 @@ const getRedisConfig = async (): Promise<AdminConfig | undefined> => {
   }
 };
 
-const getRuntimeConfig = async (): Promise<AdminConfig> => {
-  const fromCurrentPost = await getAdminConfigFromPost(context.postId);
-  if (fromCurrentPost) return fromCurrentPost;
-
-  const postData = context.postData;
-  if (postData && typeof postData === 'object' && !Array.isArray(postData)) {
-    const linkedId = toRedditPostId((postData as Record<string, unknown>).portalAdminPostId);
-    const fromLinked = await getAdminConfigFromPost(linkedId);
-    if (fromLinked) return fromLinked;
+const isSubredditSfw = async (subredditName: string): Promise<boolean> => {
+  try {
+    const subreddit = await reddit.getSubredditByName(subredditName);
+    return subreddit.nsfw !== true;
+  } catch (error) {
+    console.warn('Could not verify subreddit safety; excluding it from navigation.', subredditName, error);
+    return false;
   }
+};
 
-  const fromRedis = await getRedisConfig();
-  if (fromRedis) return fromRedis;
+const filterSfwConfig = async (config: AdminConfig): Promise<AdminConfig> => {
+  const names = new Set<string>();
+  for (const button of config.buttons ?? []) {
+    const name = getSubredditNameFromUrl(button.url);
+    if (name) names.add(normalizeSubredditName(name));
+  }
+  for (const name of config.managedSubreddits ?? []) {
+    const normalized = normalizeManagedSubredditName(name);
+    if (normalized) names.add(normalized);
+  }
+  const checks = await Promise.all([...names].map(async (name) => [name, await isSubredditSfw(name)] as const));
+  const safe = new Set(checks.filter(([, allowed]) => allowed).map(([name]) => name));
+  return {
+    ...config,
+    buttons: (config.buttons ?? []).filter((button) => {
+      const name = getSubredditNameFromUrl(button.url);
+      return Boolean(name && safe.has(normalizeSubredditName(name)));
+    }),
+    managedSubreddits: (config.managedSubreddits ?? []).filter((name) => {
+      const normalized = normalizeManagedSubredditName(name);
+      return Boolean(normalized && safe.has(normalized));
+    }),
+  };
+};
 
-  const legacyAdminPostId = toRedditPostId(await redis.get(ADMIN_POST_KEY) ?? undefined);
-  const fromLegacyAdmin = await getAdminConfigFromPost(legacyAdminPostId);
-  if (fromLegacyAdmin) return fromLegacyAdmin;
-
-  return getDemoAdminConfig();
+const getRuntimeConfig = async (): Promise<AdminConfig> => {
+  let config: AdminConfig | undefined;
+  const fromCurrentPost = await getAdminConfigFromPost(context.postId);
+  if (fromCurrentPost) {
+    config = fromCurrentPost;
+  } else {
+    const postData = context.postData;
+    if (postData && typeof postData === 'object' && !Array.isArray(postData)) {
+      const linkedId = toRedditPostId((postData as Record<string, unknown>).portalAdminPostId);
+      config = await getAdminConfigFromPost(linkedId);
+    }
+    config ??= await getRedisConfig();
+    if (!config) {
+      const legacyAdminPostId = toRedditPostId(await redis.get(ADMIN_POST_KEY) ?? undefined);
+      config = await getAdminConfigFromPost(legacyAdminPostId);
+    }
+    config ??= getDemoAdminConfig();
+  }
+  return filterSfwConfig(config);
 };
 
 const normalizeCommunityIconUrl = (value?: string): string | undefined => {
@@ -205,9 +241,15 @@ const isValidAdminConfig = (value: unknown): value is AdminConfig => {
   return (
     config.version === 1 &&
     Array.isArray(config.buttons) &&
+    new Set(config.buttons.map((button) => button?.id)).size === config.buttons.length &&
     config.buttons.every((button) =>
       Boolean(
         button &&
+        typeof button.id === 'string' &&
+        /^[a-zA-Z0-9_-]{1,80}$/.test(button.id) &&
+        button.id !== SUBREDDIT_MENU_ACTIVITY_ID &&
+        typeof button.label === 'string' &&
+        button.label.trim().length > 0 &&
         button.type === 'subreddit' &&
         getSubredditNameFromUrl(button.url)
       )
@@ -578,11 +620,20 @@ app.post('/api/presence', async (c) => {
 
 app.post('/api/activity', async (c) => {
   try {
-    const payload = await c.req.json<{ label?: string }>().catch(() => ({ label: undefined }));
-    const label = typeof payload.label === 'string' ? payload.label.trim().slice(0, 40) : '';
-    if (!label) return c.json({ error: 'Missing activity label.' }, 400);
+    const payload = await c.req.json<{ buttonId?: string }>().catch(() => ({ buttonId: undefined }));
+    const buttonId = typeof payload.buttonId === 'string' ? payload.buttonId : '';
+    const config = await getRuntimeConfig();
+    const label = buttonId === SUBREDDIT_MENU_ACTIVITY_ID
+      ? 'Subreddit Menu'
+      : config.buttons.find((button) =>
+          button.id === buttonId &&
+          button.enabled !== false &&
+          button.type === 'subreddit' &&
+          Boolean(getSubredditNameFromUrl(button.url))
+        )?.label;
+    if (!label) return c.json({ error: 'Unknown navigation button.' }, 400);
     const name = (context.username ?? 'traveler').slice(0, 20);
-    await sendRealtime({ type: 'activity', name, label });
+    await sendRealtime({ type: 'activity', name, label: label.trim().slice(0, 40) });
     return c.json({ ok: true });
   } catch (error) {
     console.error('Failed to publish activity', error);
@@ -607,6 +658,19 @@ app.post('/api/admin/save', async (c) => {
       })),
       managedSubreddits: [...new Set(payload.config.managedSubreddits.map((name) => normalizeManagedSubredditName(name)!))],
     });
+    const unsafeSubreddits = new Set<string>();
+    for (const button of config.buttons) {
+      const name = getSubredditNameFromUrl(button.url);
+      if (name && !(await isSubredditSfw(name))) unsafeSubreddits.add(name);
+    }
+    for (const name of config.managedSubreddits) {
+      if (!(await isSubredditSfw(name))) unsafeSubreddits.add(name);
+    }
+    if (unsafeSubreddits.size > 0) {
+      return c.json({
+        error: `Only verified Safe for Work subreddits can be used. Remove or replace: ${[...unsafeSubreddits].map((name) => `r/${name}`).join(', ')}.`,
+      }, 400);
+    }
     const encoded = encodeConfig(config);
     if (encoded.length > 1800) {
       return c.json({ error: 'Configuration is too large for Reddit post data. Remove unused assets or buttons.' }, 400);

@@ -43,6 +43,8 @@ Managed subreddits are optional. A moderator can apply the saved configuration t
 
 Configurable buttons must point to a direct Reddit subreddit URL such as `https://www.reddit.com/r/ExampleSubreddit/`. External sites, posts, profiles, query strings, and fragments are rejected.
 
+The server also checks Reddit's live NSFW status for every configured destination and managed subreddit. NSFW communities, and communities whose status cannot be verified, are excluded from public navigation and rejected by **Save & Apply**. The realtime activity endpoint accepts only a configured button ID; the server looks up the display label from the saved moderator configuration and never rebroadcasts free-form text supplied by a viewer.
+
 ## Review and resubmit
 
 Reddit review needs one example post in the development community, at the version being reviewed.

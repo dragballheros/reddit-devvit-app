@@ -129,6 +129,19 @@ assert.match(route('/internal/menu/create-post'), /isCurrentUserModerator\(subre
 assert.match(route('/api/admin/access', 'get'), /requireAdminPanelOwner\(\)/, 'only the top moderator may scan the moderator roster');
 assert.match(route('/api/admin/access'), /requireAdminPanelOwner\(\)/, 'only the top moderator may grant or revoke access');
 assert.match(route('/api/moderator/create-post'), /isCurrentUserModerator\(subredditName\)/, 'moderator create-post API must check moderator status server-side');
+const activityRoute = route('/api/activity');
+assert.match(activityRoute, /buttonId\?: string/, 'activity endpoint must accept a configured button ID');
+assert.match(activityRoute, /config\.buttons\.find/, 'activity labels must be resolved from saved moderator configuration');
+assert.doesNotMatch(activityRoute, /payload\.label/, 'activity endpoint must not accept arbitrary client text');
+assert.match(activityRoute, /SUBREDDIT_MENU_ACTIVITY_ID/, 'the fixed Subreddit Menu action must use a server-owned label');
+const clientMenu = await readFile(new URL('../src/client/MenuApp.tsx', import.meta.url), 'utf8');
+assert.match(clientMenu, /publishActivity\(button\.id\)/, 'configured activity events must send button IDs, not labels');
+assert.match(clientMenu, /publishActivity\('subreddit-menu'\)/, 'the built-in menu action must send its fixed ID');
+const presenceClient = await readFile(new URL('../src/client/useLivePresence.ts', import.meta.url), 'utf8');
+assert.match(presenceClient, /JSON\.stringify\(\{ buttonId \}\)/, 'activity client payload must contain only the button ID');
+assert.match(server, /subreddit\.nsfw !== true/, 'subreddit destinations must be verified as SFW');
+assert.match(route('/api/admin/save'), /unsafeSubreddits/, 'saving must reject NSFW or unverifiable destinations');
+assert.match(server, /return filterSfwConfig\(config\)/, 'runtime config must filter existing NSFW destinations');
 assert.ok(server.includes('const moderators = await subreddit.getModerators().all()'), 'delegation must scan the full live moderator-team listing');
 assert.match(server, /await isCurrentUserModerator\(subredditName\)/, 'moderator access must revalidate live moderator status');
 assert.match(server, /media\.upload\(/, 'asset uploads must use the Devvit media plugin');
@@ -149,6 +162,7 @@ assert.match(config, /"expanded"/);
 assert.doesNotMatch(config, /"admin"/);
 assert.match(config, /"realtime": true/);
 assert.match(config, /onAppInstall/);
+assert.doesNotMatch(config, /SUBMIT_POST|asUser/, 'the app must not request unused as-user post permissions');
 
 const css = await readFile(new URL('../src/client/index.css', import.meta.url), 'utf8');
 assert.doesNotMatch(css, /overflow-y:\s*auto/, 'inline CSS must not create a vertical scroll panel');
