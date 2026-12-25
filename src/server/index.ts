@@ -28,7 +28,7 @@ const CONFIG_KEY = 'community-portal:config';
 const EXAMPLE_POST_KEY = 'community-portal:example-post';
 const PRESENCE_TTL_MS = 40_000;
 const EXAMPLE_POST_TITLE = 'Community Navigation: tap a community to visit it';
-const EXAMPLE_POST_FALLBACK = 'Community Navigation is a Safe for Work menu of related subreddits. Tap a community to visit it. Moderators of this subreddit can open Settings to change the destinations.';
+const EXAMPLE_POST_FALLBACK = 'Community Navigation is a menu of related subreddits. Tap a community to visit it. Moderators of this subreddit can open Settings to change the destinations.';
 const ICON_CACHE_PREFIX = 'community-portal:icon:';
 
 type RedditPostId = `t3_${string}`;
