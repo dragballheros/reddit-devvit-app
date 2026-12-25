@@ -158,11 +158,16 @@ try {
       if (pagePath === '/splash.html' && deviceName === 'iPhone 14 Pro Max') {
         const paging = await page.evaluate(() => ({
           rendered: document.querySelectorAll('.portal-button').length,
-          pageSize: Number(document.querySelector('.portal-grid')?.getAttribute('data-page-size') || 0),
           cardHeight: document.querySelector('.portal-button')?.getBoundingClientRect().height ?? 0,
+          nextVisible: [...document.querySelectorAll('.menu__controls button')].some((button) => button.textContent?.trim() === 'Next'),
+          appHeight: document.querySelector('.app--inline')?.getBoundingClientRect().height ?? 0,
+          viewportHeight: window.innerHeight,
+          bodyOverflowY: getComputedStyle(document.body).overflowY,
         }));
-        assert.ok(paging.pageSize > 3, `inline page size stayed at ${paging.pageSize}`);
-        assert.ok(paging.rendered > 3, `inline rendered only ${paging.rendered} cards`);
+        assert.ok(paging.rendered > 0 && paging.rendered <= 4, `inline rendered ${paging.rendered} cards instead of at most four`);
+        assert.equal(paging.nextVisible, true, 'inline paging controls did not expose the next page');
+        assert.ok(Math.abs(paging.appHeight - paging.viewportHeight) <= 1, `inline app height ${paging.appHeight} differs from viewport ${paging.viewportHeight}`);
+        assert.equal(paging.bodyOverflowY, 'hidden', `inline body overflow-y is ${paging.bodyOverflowY}`);
         assert.ok(paging.cardHeight >= 44, `inline card height ${paging.cardHeight} is below 44px`);
       }
 
