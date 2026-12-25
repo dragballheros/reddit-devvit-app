@@ -96,41 +96,6 @@ const getRedisConfig = async (): Promise<AdminConfig | undefined> => {
   }
 };
 
-const isSubredditSfw = async (subredditName: string): Promise<boolean> => {
-  try {
-    const subreddit = await reddit.getSubredditByName(subredditName);
-    return subreddit.nsfw !== true;
-  } catch (error) {
-    console.warn('Could not verify subreddit safety; excluding it from navigation.', subredditName, error);
-    return false;
-  }
-};
-
-const filterSfwConfig = async (config: AdminConfig): Promise<AdminConfig> => {
-  const names = new Set<string>();
-  for (const button of config.buttons ?? []) {
-    const name = getSubredditNameFromUrl(button.url);
-    if (name) names.add(normalizeSubredditName(name));
-  }
-  for (const name of config.managedSubreddits ?? []) {
-    const normalized = normalizeManagedSubredditName(name);
-    if (normalized) names.add(normalized);
-  }
-  const checks = await Promise.all([...names].map(async (name) => [name, await isSubredditSfw(name)] as const));
-  const safe = new Set(checks.filter(([, allowed]) => allowed).map(([name]) => name));
-  return {
-    ...config,
-    buttons: (config.buttons ?? []).filter((button) => {
-      const name = getSubredditNameFromUrl(button.url);
-      return Boolean(name && safe.has(normalizeSubredditName(name)));
-    }),
-    managedSubreddits: (config.managedSubreddits ?? []).filter((name) => {
-      const normalized = normalizeManagedSubredditName(name);
-      return Boolean(normalized && safe.has(normalized));
-    }),
-  };
-};
-
 const getRuntimeConfig = async (): Promise<AdminConfig> => {
   let config: AdminConfig | undefined;
   const fromCurrentPost = await getAdminConfigFromPost(context.postId);
@@ -149,7 +114,7 @@ const getRuntimeConfig = async (): Promise<AdminConfig> => {
     }
     config ??= getDemoAdminConfig();
   }
-  return filterSfwConfig(config);
+  return config;
 };
 
 const normalizeCommunityIconUrl = (value?: string): string | undefined => {
@@ -658,19 +623,6 @@ app.post('/api/admin/save', async (c) => {
       })),
       managedSubreddits: [...new Set(payload.config.managedSubreddits.map((name) => normalizeManagedSubredditName(name)!))],
     });
-    const unsafeSubreddits = new Set<string>();
-    for (const button of config.buttons) {
-      const name = getSubredditNameFromUrl(button.url);
-      if (name && !(await isSubredditSfw(name))) unsafeSubreddits.add(name);
-    }
-    for (const name of config.managedSubreddits) {
-      if (!(await isSubredditSfw(name))) unsafeSubreddits.add(name);
-    }
-    if (unsafeSubreddits.size > 0) {
-      return c.json({
-        error: `Only verified Safe for Work subreddits can be used. Remove or replace: ${[...unsafeSubreddits].map((name) => `r/${name}`).join(', ')}.`,
-      }, 400);
-    }
     const encoded = encodeConfig(config);
     if (encoded.length > 1800) {
       return c.json({ error: 'Configuration is too large for Reddit post data. Remove unused assets or buttons.' }, 400);

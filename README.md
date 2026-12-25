@@ -1,8 +1,8 @@
 # Community Navigation for Reddit
 
-Community Navigation is a reusable Reddit Devvit custom post that helps members find and move between related Safe for Work subreddits. The app now uses **one post type**. The same post shows the public menu, and moderators of the subreddit where that post lives see a **Settings** button in the top-right corner.
+Community Navigation is a reusable Reddit Devvit custom post that helps members find and move between related subreddits. The app ships with **Safe for Work demo destinations and media**. It can also be installed and configured by moderators in NSFW communities; subreddit NSFW status does not by itself block installation, navigation destinations, or managed-community configuration. The app now uses **one post type**. The same post shows the public menu, and moderators of the subreddit where that post lives see a **Settings** button in the top-right corner.
 
-**This app is for Safe for Work (SFW) use only. NSFW content and destinations are not allowed.** All uploaded media goes through Reddit/Devvit media upload APIs.
+**The app package and its built-in demo content are SFW.** It does not bundle NSFW media or NSFW demo destinations. Community moderators remain responsible for the destinations and content they choose to configure in their own subreddit. All uploaded media goes through Reddit/Devvit media upload APIs.
 
 ## What the app provides
 
@@ -28,7 +28,7 @@ The inline card never uses an internal scroll panel, wheel hijacking, or `touch-
 1. Install the app in the subreddit.
 2. The install hook creates a **Community Navigation** example post with Safe for Work demo destinations. If it is missing, a moderator can use the subreddit menu action **Create Community Navigation Post**.
 3. Open that post as a moderator of the same subreddit. The **Settings** button appears in the top-right corner.
-4. Settings opens in Expanded Mode. Add SFW welcome media, destinations, and assets, then choose **Save & Apply**.
+4. Settings opens in Expanded Mode. Add welcome media, destinations, and assets appropriate for that community, then choose **Save & Apply**.
 5. Ordinary members never see the Settings button. Every settings, save, and upload route rechecks live moderator status on the server.
 
 Managed subreddits are optional. A moderator can apply the saved configuration to another subreddit only when the app is installed there and the acting user is also a moderator of that target community.
@@ -43,7 +43,7 @@ Managed subreddits are optional. A moderator can apply the saved configuration t
 
 Configurable buttons must point to a direct Reddit subreddit URL such as `https://www.reddit.com/r/ExampleSubreddit/`. External sites, posts, profiles, query strings, and fragments are rejected.
 
-The server also checks Reddit's live NSFW status for every configured destination and managed subreddit. NSFW communities, and communities whose status cannot be verified, are excluded from public navigation and rejected by **Save & Apply**. The realtime activity endpoint accepts only a configured button ID; the server looks up the display label from the saved moderator configuration and never rebroadcasts free-form text supplied by a viewer.
+The app does not block NSFW subreddit destinations or managed communities based solely on their NSFW setting. NSFW community icons continue to be omitted from icon previews, but the navigation destination itself remains available. The realtime activity endpoint accepts only a configured button ID; the server looks up the display label from the saved moderator configuration and never rebroadcasts free-form text supplied by a viewer.
 
 ## Review and resubmit
 
@@ -69,4 +69,4 @@ This cloud workspace cannot complete `devvit login` for the developer account.
 
 ## Compliance
 
-Moderators are responsible for the destinations and media they configure. Do not add NSFW subreddits, adult media, Discord invites, or other off-platform destinations. Read the current [Devvit Rules](https://developers.reddit.com/docs/devvit_rules) before installing or submitting the app.
+The app ships with SFW defaults and does not bundle NSFW media. Moderators are responsible for the destinations and media they configure, subject to Reddit's rules and the policies of their communities. Read the current [Devvit Rules](https://developers.reddit.com/docs/devvit_rules) before installing or submitting the app.

@@ -139,9 +139,8 @@ assert.match(clientMenu, /publishActivity\(button\.id\)/, 'configured activity e
 assert.match(clientMenu, /publishActivity\('subreddit-menu'\)/, 'the built-in menu action must send its fixed ID');
 const presenceClient = await readFile(new URL('../src/client/useLivePresence.ts', import.meta.url), 'utf8');
 assert.match(presenceClient, /JSON\.stringify\(\{ buttonId \}\)/, 'activity client payload must contain only the button ID');
-assert.match(server, /subreddit\.nsfw !== true/, 'subreddit destinations must be verified as SFW');
-assert.match(route('/api/admin/save'), /unsafeSubreddits/, 'saving must reject NSFW or unverifiable destinations');
-assert.match(server, /return filterSfwConfig\(config\)/, 'runtime config must filter existing NSFW destinations');
+assert.doesNotMatch(server, /isSubredditSfw|filterSfwConfig|unsafeSubreddits/, 'NSFW subreddit status must not block navigation or managed-community configuration');
+assert.match(server, /if \(subreddit\.nsfw\) return undefined/, 'NSFW community icons may be omitted without blocking their navigation destination');
 assert.ok(server.includes('const moderators = await subreddit.getModerators().all()'), 'delegation must scan the full live moderator-team listing');
 assert.match(server, /await isCurrentUserModerator\(subredditName\)/, 'moderator access must revalidate live moderator status');
 assert.match(server, /media\.upload\(/, 'asset uploads must use the Devvit media plugin');
