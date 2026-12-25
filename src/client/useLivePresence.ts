@@ -4,8 +4,6 @@ import type { RealtimeNavMessage } from '../shared/subreddit';
 
 type PresenceState = {
   count: number;
-  names: string[];
-  activity?: string;
   live: boolean;
 };
 
@@ -18,7 +16,7 @@ const sessionId = () => {
 };
 
 export const useLivePresence = (channel: string | null, onConfigUpdated?: () => void) => {
-  const [presence, setPresence] = useState<PresenceState>({ count: 0, names: [], live: false });
+  const [presence, setPresence] = useState<PresenceState>({ count: 0, live: false });
   const onConfigUpdatedRef = useRef(onConfigUpdated);
   onConfigUpdatedRef.current = onConfigUpdated;
 
@@ -34,12 +32,11 @@ export const useLivePresence = (channel: string | null, onConfigUpdated?: () => 
           body: JSON.stringify({ sessionId: id }),
         });
         if (!response.ok) return;
-        const payload = await response.json() as { count?: number; names?: string[] };
+        const payload = await response.json() as { count?: number };
         if (!cancelled) {
           setPresence((current) => ({
             ...current,
             count: payload.count ?? current.count,
-            names: payload.names ?? current.names,
           }));
         }
       } catch {
@@ -66,14 +63,7 @@ export const useLivePresence = (channel: string | null, onConfigUpdated?: () => 
               setPresence((current) => ({
                 ...current,
                 count: message.count,
-                names: message.names,
                 live: true,
-              }));
-            }
-            if (message.type === 'activity') {
-              setPresence((current) => ({
-                ...current,
-                activity: `${message.name} opened ${message.label}`,
               }));
             }
             if (message.type === 'config-updated') {
@@ -96,12 +86,4 @@ export const useLivePresence = (channel: string | null, onConfigUpdated?: () => 
   }, [channel]);
 
   return presence;
-};
-
-export const publishActivity = (buttonId: string) => {
-  void fetch('/api/activity', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ buttonId }),
-  }).catch(() => undefined);
 };

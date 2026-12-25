@@ -4,7 +4,6 @@ import './admin.css';
 import { getDefaultAdminConfig, getSubredditLink, getSubredditNameFromUrl, sanitizeWelcomeTransition, type AdminConfig, type ManagedButton, type ManagedAsset, type WelcomeGifFit, type BackgroundStyle } from '../shared/subreddit';
 import { TransitionPicker } from './TransitionPicker';
 
-type TargetRecord = { subredditName: string; postId: string };
 const api = async <T,>(url: string, options?: RequestInit): Promise<T> => { const response = await fetch(url, options); const body = await response.json(); if (!response.ok) throw new Error(body.error ?? 'Request failed.'); return body as T; };
 const cloneDefault = (): AdminConfig => JSON.parse(JSON.stringify(getDefaultAdminConfig())) as AdminConfig;
 
@@ -43,10 +42,8 @@ const BackgroundEditor = ({ button, onChange }: { button: ManagedButton; onChang
 
 export const AdminApp = ({ onClose }: { onClose?: () => void }) => {
   const [config, setConfig] = useState<AdminConfig>(cloneDefault());
-  const [targets, setTargets] = useState<TargetRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [newSubreddit, setNewSubreddit] = useState('');
   const [accessLevel, setAccessLevel] = useState<'topModerator' | 'moderator'>('moderator');
   const [moderators, setModerators] = useState<string[]>([]);
   const [accessRefreshing, setAccessRefreshing] = useState(false);
@@ -66,13 +63,11 @@ export const AdminApp = ({ onClose }: { onClose?: () => void }) => {
   useEffect(() => {
     api<{
       config: AdminConfig;
-      targets: TargetRecord[];
       accessLevel?: 'topModerator' | 'moderator';
       canManageAccess?: boolean;
     }>('/api/admin/config')
       .then(async (data) => {
         setConfig(data.config);
-        setTargets(data.targets ?? []);
         setAccessLevel(data.accessLevel ?? 'moderator');
         if (data.canManageAccess) await refreshModeratorRoster();
       })
@@ -235,13 +230,6 @@ export const AdminApp = ({ onClose }: { onClose?: () => void }) => {
     showToast('Asset removed. Save & Apply to keep the change.');
   };
 
-  const addSubreddit = () => {
-    const normalized = newSubreddit.trim().replace(/^r\//i, '');
-    if (!normalized) return;
-    setConfig((current) => current.managedSubreddits.includes(normalized) ? current : { ...current, managedSubreddits: [...current.managedSubreddits, normalized] });
-    setNewSubreddit('');
-  };
-
   const save = async () => {
     const invalidButton = config.buttons.find((button) => !getSubredditNameFromUrl(button.url));
     if (invalidButton) {
@@ -251,10 +239,9 @@ export const AdminApp = ({ onClose }: { onClose?: () => void }) => {
 
     setSaving(true);
     try {
-      const data = await api<{ config: AdminConfig; targets: TargetRecord[]; results: Array<{ subredditName: string; status: string; error?: string }> }>('/api/admin/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ config }) });
-      setConfig(data.config); setTargets(data.targets ?? []);
-      const failed = data.results.filter((item) => !['created','updated'].includes(item.status));
-      showToast(failed.length ? `Saved. ${failed.length} subreddit(s) need installation or permission.` : 'Saved and applied to selected subreddits.');
+      const data = await api<{ config: AdminConfig }>('/api/admin/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ config: { ...config, managedSubreddits: [] } }) });
+      setConfig(data.config);
+      showToast('Saved changes to this community’s navigation post.');
     } catch (error) { showToast(error instanceof Error ? error.message : 'Save failed.'); }
     finally { setSaving(false); }
   };
@@ -282,7 +269,6 @@ export const AdminApp = ({ onClose }: { onClose?: () => void }) => {
       <div className="section-title"><h2>Moderator Access</h2><span>Moderator</span></div>
       <p className="hint">You are a moderator of this subreddit, so Settings is available. Reddit moderator status is revalidated on each settings request. If you are removed from the moderator team, this access stops automatically.</p>
     </section>}
-    <section className="section"><div className="section-title"><h2>Managed Subreddits</h2><span>{config.managedSubreddits.length} selected</span></div><div className="sub-add"><input value={newSubreddit} onChange={(e)=>setNewSubreddit(e.target.value)} onKeyDown={(e)=>e.key==='Enter'&&addSubreddit()} placeholder="Subreddit name, e.g. YourSubreddit"/><button className="secondary" onClick={addSubreddit}>Add</button></div><div className="chips">{config.managedSubreddits.map((name)=><button key={name} className="chip" onClick={()=>setConfig((c)=>({...c,managedSubreddits:c.managedSubreddits.filter((item)=>item!==name)}))}>r/{name} ×</button>)}</div><p className="hint">The app must be installed in each selected subreddit and you must be a moderator there. Save creates missing Community Navigation posts and updates existing managed posts. Each target post uses the same single post type.</p><div className="targets">{targets.map((target)=><div key={target.postId} className="target"><span>r/{target.subredditName}</span><small>{target.postId}</small></div>)}</div></section>
     <section className="section"><div className="section-title"><h2>Asset Library</h2><span>{config.assets.length} reusable assets</span></div><div className="asset-grid">{config.assets.map((asset)=><div className="asset-card" key={asset.id}><img src={asset.url} alt="" /><div className="asset-card__info"><strong>{asset.name}</strong><small>{asset.type}</small></div><button className="danger asset-card__delete" onClick={()=>removeAsset(asset.id)}>Delete</button></div>)}{config.assets.length===0&&<div className="empty-preview">No reusable assets configured</div>}</div><p className="hint">Assets are Reddit-hosted and reusable across buttons and welcome media. Deleting an asset also clears any configuration references to it. Save & Apply to persist the change.</p></section><section className="section"><div className="section-title"><h2>Navigation Buttons</h2><button className="secondary" onClick={addButton}>+ Add Subreddit Button</button></div><p className="hint">A built-in “Community Menu” button is always shown on the public navigation post. Its destination is automatically set to this installed subreddit’s /about/ page and cannot be customized here. Configurable buttons below accept direct Reddit subreddit links only.</p><div className="buttons">{config.buttons.map((button,index)=><article className="button-card" key={button.id}><div className="button-head"><strong>{index+1}. {button.label}</strong><button className="danger" onClick={()=>removeButton(button.id)}>Remove</button></div><div className="fields"><label>Label<input value={button.label} onChange={(e)=>updateButton(button.id,{label:e.target.value})}/></label><label className="wide">Subreddit URL<input value={button.url??''} onChange={(e)=>updateButton(button.id,{url:e.target.value})} placeholder="https://www.reddit.com/r/YourSubreddit/" aria-invalid={Boolean(button.url && !getSubredditNameFromUrl(button.url))}/></label>{!button.url&&<p className="hint wide">Required. Enter a direct Reddit subreddit URL. Posts, profiles, and external links are not accepted.</p>}{Boolean(button.url && !getSubredditNameFromUrl(button.url))&&<p className="hint wide validation-error">Invalid destination. Use a direct https://www.reddit.com/r/SubredditName/ link only.</p>}<label>Accent<input value={button.accent??'#ffffff'} onChange={(e)=>updateButton(button.id,{accent:e.target.value})}/></label><label>Gradient<input value={button.backgroundGradient??''} onChange={(e)=>updateButton(button.id,{backgroundGradient:e.target.value})} placeholder="linear-gradient(...)"/></label></div><div className="media-row"><button className="secondary" onClick={()=>uploadMedia('background',button.id)}>Upload Card Background</button><button className="secondary" onClick={()=>uploadMedia('icon',button.id)}>Upload Icon</button><label>Optional card background<select value={button.background??''} onChange={(e)=>updateButton(button.id,{background:e.target.value||undefined})}><option value="">None</option>{config.assets.map((asset)=><option key={asset.id} value={asset.url}>{asset.name}</option>)}</select></label><label>Existing Icon<select value={button.icon??''} onChange={(e)=>updateButton(button.id,{icon:e.target.value||undefined})}><option value="">None</option>{config.assets.map((asset)=><option key={asset.id} value={asset.url}>{asset.name}</option>)}</select></label>{button.background&&<img src={button.background} className="thumb" alt=""/>}{button.icon&&<img src={button.icon} className="thumb icon-thumb" alt=""/>}</div><div className="transform"><div className="section-title"><h3>Background Fit</h3><span>Automatic cover + manual override</span></div><div className="fields"><label>Position X<input type="number" min="0" max="100" value={button.backgroundPositionX??50} onChange={(e)=>updateButton(button.id,{backgroundPositionX:Number(e.target.value)})}/></label><label>Position Y<input type="number" min="0" max="100" value={button.backgroundPositionY??50} onChange={(e)=>updateButton(button.id,{backgroundPositionY:Number(e.target.value)})}/></label><label>Scale<input type="number" min="0.5" max="3" step="0.05" value={button.backgroundScale??1} onChange={(e)=>updateButton(button.id,{backgroundScale:Number(e.target.value)})}/></label></div><BackgroundEditor button={button} onChange={(patch) => updateButton(button.id, patch)} /><p className="hint">The button frame stays fixed. X/Y move the image inside it and Scale resizes the background.</p></div></article>)}</div></section>
     <footer className="footer"><button className="primary" onClick={save} disabled={saving}>{saving?'Applying…':'Save & Apply to Existing Posts'}</button><p>This settings panel lives on the same Community Navigation post. Use the subreddit menu action Create Community Navigation Post to create or restore the review example post.</p></footer>
   </div></main>;

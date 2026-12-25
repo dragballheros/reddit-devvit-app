@@ -129,16 +129,18 @@ assert.match(route('/internal/menu/create-post'), /isCurrentUserModerator\(subre
 assert.match(route('/api/admin/access', 'get'), /requireAdminPanelOwner\(\)/, 'only the top moderator may scan the moderator roster');
 assert.match(route('/api/admin/access'), /requireAdminPanelOwner\(\)/, 'only the top moderator may grant or revoke access');
 assert.match(route('/api/moderator/create-post'), /isCurrentUserModerator\(subredditName\)/, 'moderator create-post API must check moderator status server-side');
-const activityRoute = route('/api/activity');
-assert.match(activityRoute, /buttonId\?: string/, 'activity endpoint must accept a configured button ID');
-assert.match(activityRoute, /config\.buttons\.find/, 'activity labels must be resolved from saved moderator configuration');
-assert.doesNotMatch(activityRoute, /payload\.label/, 'activity endpoint must not accept arbitrary client text');
-assert.match(activityRoute, /SUBREDDIT_MENU_ACTIVITY_ID/, 'the fixed Subreddit Menu action must use a server-owned label');
+assert.doesNotMatch(server, /app\.post\('\/api\/activity'/, 'navigation activity must not be broadcast');
+assert.doesNotMatch(server, /resolveViewerUsername|context\.username.*presence|parsed\.name/, 'presence must not read or expose viewer usernames');
+assert.match(route('/api/presence'), /JSON\.stringify\(\{ at: Date\.now\(\) \}\)/, 'presence records must contain timestamps only');
+assert.match(route('/api/presence'), /return c\.json\(presence\)/, 'presence endpoint returns only the anonymous count');
+const saveRoute = route('/api/admin/save');
+assert.match(saveRoute, /managedSubreddits: \[\]/, 'saved config must clear cross-subreddit publishing targets');
+assert.doesNotMatch(saveRoute, /submitCustomPost/, 'settings save must not create posts in other communities');
+assert.match(saveRoute, /normalizeSubredditName\(currentPost\.subredditName\).*normalizeSubredditName\(context\.subredditName\)/, 'the only post update must verify it belongs to the current subreddit');
 const clientMenu = await readFile(new URL('../src/client/MenuApp.tsx', import.meta.url), 'utf8');
-assert.match(clientMenu, /publishActivity\(button\.id\)/, 'configured activity events must send button IDs, not labels');
-assert.match(clientMenu, /publishActivity\('subreddit-menu'\)/, 'the built-in menu action must send its fixed ID');
+assert.doesNotMatch(clientMenu, /publishActivity|viewerUsername|Welcome, u\//, 'client must not publish activity or display server-resolved usernames');
 const presenceClient = await readFile(new URL('../src/client/useLivePresence.ts', import.meta.url), 'utf8');
-assert.match(presenceClient, /JSON\.stringify\(\{ buttonId \}\)/, 'activity client payload must contain only the button ID');
+assert.doesNotMatch(presenceClient, /names|activity|message\.name|message\.label/, 'client presence UI must not process identities or navigation activity');
 assert.doesNotMatch(server, /isSubredditSfw|filterSfwConfig|unsafeSubreddits/, 'NSFW subreddit status must not block navigation or managed-community configuration');
 assert.match(server, /if \(subreddit\.nsfw\) return undefined/, 'NSFW community icons may be omitted without blocking their navigation destination');
 assert.ok(server.includes('const moderators = await subreddit.getModerators().all()'), 'delegation must scan the full live moderator-team listing');
@@ -164,7 +166,7 @@ assert.match(config, /onAppInstall/);
 assert.doesNotMatch(config, /SUBMIT_POST|asUser/, 'the app must not request unused as-user post permissions');
 
 const css = await readFile(new URL('../src/client/index.css', import.meta.url), 'utf8');
-assert.doesNotMatch(css, /overflow-y:\s*auto/, 'inline CSS must not create a vertical scroll panel');
+assert.match(css, /\.app--inline[\s\S]*?overflow:\s*visible/, 'inline content must expand naturally for page scrolling');
 assert.doesNotMatch(css, /touch-action:\s*none/, 'inline CSS must not block feed scrolling');
 assert.doesNotMatch(css, /overscroll-behavior:\s*none/, 'inline CSS must not lock overscroll');
 

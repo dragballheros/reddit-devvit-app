@@ -7,21 +7,21 @@ Community Navigation is a reusable Reddit Devvit custom post that helps members 
 ## What the app provides
 
 - One Community Navigation post per community.
-- An inline feed card that does not scroll. Extra destinations use **Previous** / **Next**, and **Open full menu** opens Expanded Mode.
+- An inline feed card that expands vertically so the Reddit feed can scroll through all destinations, and **Open full menu** opens Expanded Mode.
 - A moderator **Settings** button, shown only after the server confirms the viewer is a current moderator of that post’s subreddit.
 - Configurable subreddit buttons, welcome GIFs, backgrounds, and a reusable asset library.
 - A built-in **Subreddit Menu** button that opens the current subreddit’s `/about/` page.
-- Live presence and activity on the post through Devvit realtime.
+- Anonymous live viewer count on the post through Devvit realtime. No usernames or individual navigation activity are broadcast.
 - An install/upgrade hook and a moderator menu action that create or restore the example post.
 
 ## How members use the post
 
 1. Open the Community Navigation post in the feed or on the post page.
 2. Tap a destination button to open that subreddit.
-3. Use **Previous** and **Next** if more destinations exist than fit in the inline card.
-4. Tap **Open full menu** for Expanded Mode, where the full list can scroll.
+3. Scroll the Reddit feed to view all destinations in the inline card.
+4. Tap **Open full menu** for Expanded Mode.
 
-The inline card never uses an internal scroll panel, wheel hijacking, or `touch-action: none`. Feed scrolling stays with Reddit.
+The inline card expands naturally and does not intercept or lock Reddit's feed scrolling.
 
 ## How moderators configure the post
 
@@ -31,7 +31,7 @@ The inline card never uses an internal scroll panel, wheel hijacking, or `touch-
 4. Settings opens in Expanded Mode. Add welcome media, destinations, and assets appropriate for that community, then choose **Save & Apply**.
 5. Ordinary members never see the Settings button. Every settings, save, and upload route rechecks live moderator status on the server.
 
-Managed subreddits are optional. A moderator can apply the saved configuration to another subreddit only when the app is installed there and the acting user is also a moderator of that target community.
+Settings apply only to the navigation post in the current subreddit. The app does not create or update posts in other subreddits.
 
 ## Media rules
 
@@ -43,7 +43,7 @@ Managed subreddits are optional. A moderator can apply the saved configuration t
 
 Configurable buttons must point to a direct Reddit subreddit URL such as `https://www.reddit.com/r/ExampleSubreddit/`. External sites, posts, profiles, query strings, and fragments are rejected.
 
-The app does not block NSFW subreddit destinations or managed communities based solely on their NSFW setting. NSFW community icons continue to be omitted from icon previews, but the navigation destination itself remains available. The realtime activity endpoint accepts only a configured button ID; the server looks up the display label from the saved moderator configuration and never rebroadcasts free-form text supplied by a viewer.
+Presence is anonymous and aggregate only. The server stores short-lived session timestamps, broadcasts a viewer count, and does not expose usernames or individual navigation activity.
 
 ## Review and resubmit
 
@@ -62,7 +62,7 @@ npx devvit upload
 1. Open the development subreddit, usually `r/communitypro_dev`.
 2. Confirm the uploaded version is installed.
 3. If the example post is missing or still on an older version, use **Create Community Navigation Post** from the subreddit menu, or reinstall/upgrade the app so the install hook recreates it.
-4. Open that post and confirm the inline card does not scroll, **Open full menu** works, and a moderator account sees **Settings**.
+4. Open that post and confirm the inline card expands with the feed, **Open full menu** works, and a moderator account sees **Settings**.
 5. Resubmit with `npx devvit publish`.
 
 This cloud workspace cannot complete `devvit login` for the developer account.

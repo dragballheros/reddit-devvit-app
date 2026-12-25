@@ -1,7 +1,7 @@
 import './index.css';
 
 import { navigateTo, requestExpandedMode } from '@devvit/web/client';
-import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   APP_CONFIG,
   getSubredditAboutLink,
@@ -17,29 +17,11 @@ import {
 } from '../shared/subreddit';
 import { AdminApp } from './admin';
 import { readClientContext } from './safeContext';
-import { publishActivity, useLivePresence } from './useLivePresence';
+import { useLivePresence } from './useLivePresence';
 import { WelcomeEffectLayer } from './WelcomeEffectLayer';
 import { prefersReducedMotion, WELCOME_BURST_MS } from './welcomeEffects';
 
 const INTRO_DURATION_MS = 1900;
-
-const readGap = (style: CSSStyleDeclaration) => {
-  const gap = Number.parseFloat(style.rowGap || style.gap);
-  return Number.isFinite(gap) ? gap : 0;
-};
-
-const cardsThatFit = (grid: HTMLElement) => {
-  const style = getComputedStyle(grid);
-  const padding = (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0);
-  const gap = readGap(style);
-  const available = grid.clientHeight - padding;
-  const cards = [...grid.querySelectorAll<HTMLElement>('.portal-button')];
-  const measured = cards.reduce((tallest, card) => Math.max(tallest, card.getBoundingClientRect().height), 0);
-  const fallback = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--portal-height')) || 72;
-  const cardHeight = measured > 0 ? Math.max(measured, 44) : Math.max(fallback, 44);
-  if (available <= 0) return 1;
-  return Math.max(1, Math.floor((available + gap) / (cardHeight + gap)));
-};
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
@@ -172,31 +154,23 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
   const [playedEffect, setPlayedEffect] = useState<WelcomeEffectName | 'default'>('default');
   const [reducedMotion, setReducedMotion] = useState(false);
   const [config, setConfig] = useState(APP_CONFIG);
-  const [viewerUsername, setViewerUsername] = useState<string | null>(null);
   const [runtimeSubredditName, setRuntimeSubredditName] = useState<string | null>(null);
   const [communityIcon, setCommunityIcon] = useState<string | null>(null);
   const [communityIconFailed, setCommunityIconFailed] = useState(false);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [isModerator, setIsModerator] = useState(false);
   const [channel, setChannel] = useState<string | null>(null);
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(1);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const gridRef = useRef<HTMLDivElement>(null);
-  const pageSizeRef = useRef(1);
-  const pageRef = useRef(0);
-  pageRef.current = page;
   const isAndroid = client.clientName === 'ANDROID';
   const isInline = mode === 'inline';
 
   const loadConfig = useCallback(() => {
     fetch('/api/runtime-config')
       .then((response) => response.json())
-      .then((payload: { config?: typeof APP_CONFIG; isModerator?: boolean; channel?: string | null; username?: string | null; subredditName?: string | null; communityIcon?: string | null }) => {
+      .then((payload: { config?: typeof APP_CONFIG; isModerator?: boolean; channel?: string | null; subredditName?: string | null; communityIcon?: string | null }) => {
         if (payload.config) setConfig(payload.config);
         setIsModerator(Boolean(payload.isModerator));
         setChannel(payload.channel ?? null);
-        setViewerUsername(payload.username?.trim() || null);
         setRuntimeSubredditName(payload.subredditName?.trim() || null);
         setCommunityIcon(payload.communityIcon?.trim() || null);
         setCommunityIconFailed(false);
@@ -251,7 +225,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
   const subredditTitle = getSubredditTitle(activeSubredditName);
   const subredditLabel = activeSubredditName ? getSubredditTitle(activeSubredditName) : 'Community';
   const currentSubredditName = normalizeSubredditName(activeSubredditName);
-  const greeting = viewerUsername ? `Welcome, u/${viewerUsername}` : 'Welcome traveler';
+  const greeting = 'Welcome';
   const introMonogram = getMonogram(currentSubredditName || subredditTitle);
   const showIntroIcon = Boolean(communityIcon) && !communityIconFailed;
 
@@ -293,7 +267,6 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
       backgroundGradient: 'linear-gradient(120deg, #10243a, #164b63, #07121f)',
       onClick: () => {
         const destination = getSubredditAboutLink(client.subredditName);
-        publishActivity('subreddit-menu');
         if (destination) navigateTo(destination);
       },
     };
@@ -321,7 +294,6 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
         onClick: () => {
           const subredditName = getSubredditNameFromUrl(button.url);
           const destination = getSubredditLink(subredditName);
-          publishActivity(button.id);
           if (destination) navigateTo(destination);
         },
       }));
@@ -330,45 +302,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
     return [subredditMenuButton];
   }, [client.subredditName, config.buttons, configLoaded]);
 
-  const pageCount = Math.max(1, Math.ceil(portals.length / pageSize));
-  const visiblePortals = isInline
-    ? portals.slice(page * pageSize, page * pageSize + pageSize)
-    : portals;
-
-  useLayoutEffect(() => {
-    const grid = gridRef.current;
-    if (!grid) return;
-
-    const measure = () => {
-      const nextSize = cardsThatFit(grid);
-      if (nextSize === pageSizeRef.current) return;
-      const firstVisible = pageRef.current * pageSizeRef.current;
-      pageSizeRef.current = nextSize;
-      setPageSize(nextSize);
-      const nextPageCount = Math.max(1, Math.ceil(Math.max(portals.length, 1) / nextSize));
-      const nextPage = Math.min(Math.floor(firstVisible / nextSize), nextPageCount - 1);
-      setPage(nextPage);
-    };
-
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(grid);
-    const header = grid.previousElementSibling;
-    const controls = grid.nextElementSibling;
-    if (header instanceof HTMLElement) observer.observe(header);
-    if (controls instanceof HTMLElement) observer.observe(controls);
-    window.addEventListener('resize', measure);
-    window.addEventListener('orientationchange', measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', measure);
-      window.removeEventListener('orientationchange', measure);
-    };
-  }, [configLoaded, introStage, isInline, portals.length, pageSize, page]);
-
-  useEffect(() => {
-    if (page > pageCount - 1) setPage(Math.max(0, pageCount - 1));
-  }, [page, pageCount]);
+  const visiblePortals = portals;
 
   const openExpanded = (event: React.MouseEvent<HTMLButtonElement>, screen: 'menu' | 'settings') => {
     try {
@@ -434,7 +368,6 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
               <p className="menu__presence" aria-live="polite">
                 <span className={`menu__live-dot${presence.live ? ' menu__live-dot--on' : ''}`} />
                 {presence.count > 0 ? `${presence.count} here now` : 'Tap a community to visit it'}
-                {presence.activity ? ` · ${presence.activity}` : ''}
               </p>
             </div>
             {isModerator && (
@@ -452,7 +385,7 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
             )}
           </header>
 
-          <div className="portal-grid" aria-label="Community navigation" ref={gridRef} data-page-size={pageSize}>
+          <div className="portal-grid" aria-label="Community navigation">
             {visiblePortals.map((portal, index) => (
               <PortalButton key={`${portal.label}-${index}`} {...portal} index={index} />
             ))}
@@ -466,13 +399,6 @@ export const MenuApp = ({ mode }: MenuAppProps) => {
           </div>
 
           <div className="menu__controls">
-            {isInline && pageCount > 1 && (
-              <>
-                <button className="ghost-button" type="button" disabled={page === 0} onClick={() => setPage((current) => Math.max(0, current - 1))}>Previous</button>
-                <span className="menu__page">{page + 1} / {pageCount}</span>
-                <button className="ghost-button" type="button" disabled={page >= pageCount - 1} onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))}>Next</button>
-              </>
-            )}
             {isInline && (
               <button className="expand-button" type="button" onClick={(event) => openExpanded(event, 'menu')}>
                 Open full menu

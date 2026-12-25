@@ -280,8 +280,7 @@ export const sanitizeAdminConfigMedia = (config: AdminConfig): AdminConfig => {
 };
 
 export type RealtimeNavMessage =
-  | { type: 'presence'; count: number; names: string[] }
-  | { type: 'activity'; name: string; label: string }
+  | { type: 'presence'; count: number }
   | { type: 'config-updated'; updatedAt: number };
 
 

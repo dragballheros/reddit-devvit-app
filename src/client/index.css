@@ -1083,3 +1083,50 @@ button { font: inherit; }
     scroll-behavior: auto !important;
   }
 }
+
+/* Inline post content expands naturally so Reddit's page can scroll it. */
+html:has(.app--inline),
+body:has(.app--inline),
+#root:has(.app--inline) {
+  height: auto;
+  min-height: 100%;
+  overflow-x: hidden;
+  overflow-y: visible;
+}
+
+.app--inline {
+  height: auto;
+  min-height: 100%;
+  overflow: visible;
+  overflow-x: clip;
+  touch-action: pan-y;
+}
+
+.app--inline .menu {
+  position: relative;
+  inset: auto;
+  min-height: 100%;
+  height: auto;
+  overflow: visible;
+  overflow-x: clip;
+  align-items: stretch;
+}
+
+.app--inline .menu__content {
+  height: auto;
+  min-height: 100%;
+  overflow: visible;
+  overflow-x: clip;
+}
+
+.app--inline .portal-grid {
+  height: auto;
+  min-height: 0;
+  overflow: visible;
+  flex: 0 0 auto;
+}
+
+.app--inline .menu__controls .menu__page,
+.app--inline .menu__controls .ghost-button {
+  display: none;
+}

@@ -30,7 +30,6 @@ const PRESENCE_TTL_MS = 40_000;
 const EXAMPLE_POST_TITLE = 'Community Navigation: tap a community to visit it';
 const EXAMPLE_POST_FALLBACK = 'Community Navigation is a Safe for Work menu of related subreddits. Tap a community to visit it. Moderators of this subreddit can open Settings to change the destinations.';
 const ICON_CACHE_PREFIX = 'community-portal:icon:';
-const SUBREDDIT_MENU_ACTIVITY_ID = 'subreddit-menu';
 
 type RedditPostId = `t3_${string}`;
 
@@ -212,7 +211,6 @@ const isValidAdminConfig = (value: unknown): value is AdminConfig => {
         button &&
         typeof button.id === 'string' &&
         /^[a-zA-Z0-9_-]{1,80}$/.test(button.id) &&
-        button.id !== SUBREDDIT_MENU_ACTIVITY_ID &&
         typeof button.label === 'string' &&
         button.label.trim().length > 0 &&
         button.type === 'subreddit' &&
@@ -253,23 +251,6 @@ const getCurrentUsername = async (): Promise<string | undefined> => {
         ? await reddit.getUserByUsername(context.username)
         : undefined;
   return user?.username?.trim().toLowerCase() || context.username?.trim().toLowerCase() || undefined;
-};
-
-const resolveViewerUsername = async (): Promise<string | null> => {
-  try {
-    const current = (await reddit.getCurrentUsername())?.trim();
-    if (current) return current;
-  } catch (error) {
-    console.warn('Could not read the current username', error);
-  }
-  try {
-    if (!context.userId) return null;
-    const user = await reddit.getUserById(context.userId);
-    return user?.username?.trim() || null;
-  } catch (error) {
-    console.warn('Could not look up the viewer username', error);
-    return null;
-  }
 };
 
 const getDelegatedAdminsKey = (subredditName: string) =>
@@ -376,23 +357,22 @@ const presenceKey = (postId: string) => `community-portal:presence:${postId}`;
 const readPresence = async (postId: string) => {
   const raw = await redis.hGetAll(presenceKey(postId));
   const now = Date.now();
-  const names: string[] = [];
+  let count = 0;
   const stale: string[] = [];
   for (const [sessionId, value] of Object.entries(raw ?? {})) {
     try {
-      const parsed = JSON.parse(value) as { name?: string; at?: number };
+      const parsed = JSON.parse(value) as { at?: number };
       if (!parsed.at || now - parsed.at > PRESENCE_TTL_MS) {
         stale.push(sessionId);
         continue;
       }
-      if (parsed.name) names.push(parsed.name);
+      count += 1;
     } catch {
       stale.push(sessionId);
     }
   }
   if (stale.length > 0) await redis.hDel(presenceKey(postId), stale);
-  const uniqueNames = [...new Set(names)].slice(0, 8);
-  return { count: names.length, names: uniqueNames };
+  return { count };
 };
 
 const navigationPostData = (config: AdminConfig) => ({
@@ -454,7 +434,7 @@ app.get('/api/runtime-config', async (c) => {
     const adminConfig = await hydrateConfigIcons(loadedConfig);
     const subredditName = context.subredditName?.trim() || null;
     const isModerator = subredditName ? await isCurrentUserModerator(subredditName) : false;
-    const presence = context.postId ? await readPresence(context.postId) : { count: 0, names: [] };
+    const presence = context.postId ? await readPresence(context.postId) : { count: 0 };
     const communityIcon = subredditName ? await getCommunityIconUrl(subredditName) ?? null : null;
     return c.json({
       config: effectiveConfig(adminConfig),
@@ -462,13 +442,12 @@ app.get('/api/runtime-config', async (c) => {
       isModerator,
       presence,
       channel: realtimeChannel(context.postId) ?? null,
-      username: await resolveViewerUsername(),
       subredditName,
       communityIcon,
     });
   } catch (error) {
     console.error('Failed to load runtime community navigation config', error);
-    return c.json({ config: APP_CONFIG, adminPostId: null, isModerator: false, presence: { count: 0, names: [] }, channel: null, username: null, subredditName: context.subredditName?.trim() || null, communityIcon: null });
+    return c.json({ config: APP_CONFIG, adminPostId: null, isModerator: false, presence: { count: 0 }, channel: null, subredditName: context.subredditName?.trim() || null, communityIcon: null });
   }
 });
 
@@ -482,7 +461,6 @@ app.get('/api/admin/config', async (c) => {
     const isOwner = await isCurrentUserSubredditOwner(subredditName);
     return c.json({
       config,
-      targets: await getTargetPosts(),
       adminPostId: context.postId,
       accessLevel: isOwner ? 'topModerator' : 'moderator',
       canManageAccess: isOwner,
@@ -563,15 +541,14 @@ app.get('/api/moderator-status', async (c) => {
 app.post('/api/presence', async (c) => {
   try {
     const postId = toRedditPostId(context.postId);
-    if (!postId) return c.json({ count: 0, names: [] });
+    if (!postId) return c.json({ count: 0 });
     const payload = await c.req.json<{ sessionId?: string }>().catch(() => ({ sessionId: undefined }));
     const sessionId = typeof payload.sessionId === 'string' && /^[a-z0-9-]{8,80}$/i.test(payload.sessionId)
       ? payload.sessionId
       : undefined;
     if (!sessionId) return c.json({ error: 'Invalid presence session.' }, 400);
-    const name = (context.username ?? 'traveler').slice(0, 20);
     await redis.hSet(presenceKey(postId), {
-      [sessionId]: JSON.stringify({ name, at: Date.now() }),
+      [sessionId]: JSON.stringify({ at: Date.now() }),
     });
     await redis.expire(presenceKey(postId), 120);
     const presence = await readPresence(postId);
@@ -579,30 +556,7 @@ app.post('/api/presence', async (c) => {
     return c.json(presence);
   } catch (error) {
     console.error('Failed to update presence', error);
-    return c.json({ count: 0, names: [] });
-  }
-});
-
-app.post('/api/activity', async (c) => {
-  try {
-    const payload = await c.req.json<{ buttonId?: string }>().catch(() => ({ buttonId: undefined }));
-    const buttonId = typeof payload.buttonId === 'string' ? payload.buttonId : '';
-    const config = await getRuntimeConfig();
-    const label = buttonId === SUBREDDIT_MENU_ACTIVITY_ID
-      ? 'Subreddit Menu'
-      : config.buttons.find((button) =>
-          button.id === buttonId &&
-          button.enabled !== false &&
-          button.type === 'subreddit' &&
-          Boolean(getSubredditNameFromUrl(button.url))
-        )?.label;
-    if (!label) return c.json({ error: 'Unknown navigation button.' }, 400);
-    const name = (context.username ?? 'traveler').slice(0, 20);
-    await sendRealtime({ type: 'activity', name, label: label.trim().slice(0, 40) });
-    return c.json({ ok: true });
-  } catch (error) {
-    console.error('Failed to publish activity', error);
-    return c.json({ ok: false });
+    return c.json({ count: 0 });
   }
 });
 
@@ -621,7 +575,7 @@ app.post('/api/admin/save', async (c) => {
         type: 'subreddit',
         url: getSubredditLink(getSubredditNameFromUrl(button.url)),
       })),
-      managedSubreddits: [...new Set(payload.config.managedSubreddits.map((name) => normalizeManagedSubredditName(name)!))],
+      managedSubreddits: [],
     });
     const encoded = encodeConfig(config);
     if (encoded.length > 1800) {
@@ -638,72 +592,8 @@ app.post('/api/admin/save', async (c) => {
       await currentPost.setPostData(navigationPostData(config));
     }
 
-    const existing = await getTargetPosts();
-    const bySub = new Map(existing.map((item) => [item.subredditName.toLowerCase(), item]));
-    const results: Array<{ subredditName: string; status: string; postId?: string; error?: string }> = [];
-
-    for (const subredditName of config.managedSubreddits) {
-      try {
-        if (!(await isCurrentUserModerator(subredditName))) {
-          results.push({ subredditName, status: 'not-moderator', error: 'You are not a moderator there.' });
-          continue;
-        }
-        const current = bySub.get(subredditName.toLowerCase());
-        if (current) {
-          try {
-            const post = await reddit.getPostById(current.postId);
-            if (normalizeSubredditName(post.subredditName) !== normalizeSubredditName(subredditName)) {
-              results.push({
-                subredditName,
-                status: 'error',
-                error: 'Stored post belongs to a different subreddit. No changes were made.',
-              });
-              continue;
-            }
-            await post.setPostData({
-              ...navigationPostData(config),
-              ...(currentPostId ? { portalAdminPostId: currentPostId } : {}),
-            });
-            results.push({ subredditName, status: 'updated', postId: current.postId });
-          } catch (error) {
-            console.warn('Managed navigation post is stale; recreating it.', current.postId, error);
-            const post = await reddit.submitCustomPost({
-              subredditName,
-              title: EXAMPLE_POST_TITLE,
-              entry: 'default',
-              postData: {
-                ...navigationPostData(config),
-                ...(currentPostId ? { portalAdminPostId: currentPostId } : {}),
-              },
-            });
-            bySub.set(subredditName.toLowerCase(), { subredditName, postId: post.id });
-            results.push({ subredditName, status: 'created', postId: post.id });
-          }
-        } else {
-          const post = await reddit.submitCustomPost({
-            subredditName,
-            title: EXAMPLE_POST_TITLE,
-            entry: 'default',
-            postData: {
-              ...navigationPostData(config),
-              ...(currentPostId ? { portalAdminPostId: currentPostId } : {}),
-            },
-          });
-          bySub.set(subredditName.toLowerCase(), { subredditName, postId: post.id });
-          results.push({ subredditName, status: 'created', postId: post.id });
-        }
-      } catch (error) {
-        console.error('Failed to sync subreddit', subredditName, error);
-        results.push({ subredditName, status: 'error', error: 'App installation or permission is missing.' });
-      }
-    }
-
-    const nextTargets = [...bySub.values()].filter((item) =>
-      config.managedSubreddits.some((name) => name.toLowerCase() === item.subredditName.toLowerCase())
-    );
-    await saveTargetPosts(nextTargets);
     await sendRealtime({ type: 'config-updated', updatedAt: Date.now() });
-    return c.json({ ok: true, config, targets: nextTargets, results });
+    return c.json({ ok: true, config: { ...config, managedSubreddits: [] }, targets: [], results: [] });
   } catch (error) {
     console.error('Failed to save admin config', error);
     return c.json({ error: 'Failed to save and apply the configuration.' }, 500);
